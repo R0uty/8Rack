@@ -21,6 +21,7 @@ import {
   cancelTask,
   continueTask,
   createTask,
+  EXAMPLE_PLACEHOLDERS,
   findReusableRun,
   getTask,
   listTasks,
@@ -896,6 +897,40 @@ describe("create_finding tool", () => {
     ]);
   });
 
+  it("refuses a finding that copies the example's placeholders instead of recording it", async () => {
+    const missionId = "proj-create-finding-copied";
+    const copied = JSON.stringify({
+      type: "potential_vulnerability",
+      severity: "medium",
+      title: `<${EXAMPLE_PLACEHOLDERS.title}>`,
+      description: "x",
+      target: "example.com",
+      value: "/",
+    });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "create_finding", "arguments": [${JSON.stringify(copied)}]}`, "Nothing to record."]),
+    );
+
+    const task = await createTask("recon-agent", "find bugs", missionId);
+
+    const result = JSON.parse(task.messages.find((m) => m.role === "tool")!.content);
+    expect(result).toMatchObject({ tool: "create_finding", success: false });
+    expect(getMissionFindings(missionId)).toEqual([]);
+  });
+
+  it("refuses an asset that copies the example's placeholder", async () => {
+    const missionId = "proj-upsert-asset-copied";
+    const copied = JSON.stringify({ type: "subdomain", value: EXAMPLE_PLACEHOLDERS.assetValue });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "upsert_asset", "arguments": [${JSON.stringify(copied)}]}`, "Nothing to record."]),
+    );
+
+    const task = await createTask("recon-agent", "find hosts", missionId);
+
+    const result = JSON.parse(task.messages.find((m) => m.role === "tool")!.content);
+    expect(result).toMatchObject({ tool: "upsert_asset", success: false });
+  });
+
   it("reports a validation error and recovers instead of crashing on malformed JSON", async () => {
     mockStreamAgentChat.mockImplementation(
       repliesGenerator(['{"tool": "create_finding", "arguments": ["not json"]}', "ok"]),
@@ -1099,6 +1134,34 @@ describe("validate_finding tool", () => {
         agentId: "vulnerability-validator",
       }),
     );
+  });
+
+  it("shows a placeholder example, not a concrete verdict worth copying", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
+    await createTask(VALIDATOR, "objective", "proj-validate-placeholder-preamble");
+    const [[request]] = mockStreamAgentChat.mock.calls;
+    expect(request.toolsPreamble).toContain(`<${EXAMPLE_PLACEHOLDERS.notes}>`);
+    expect(request.toolsPreamble).not.toContain("Reflected XSS");
+    expect(request.toolsPreamble).not.toContain("/search?q");
+  });
+
+  it("refuses a verdict whose notes are the example's placeholder, even with a completed run", async () => {
+    const missionId = "proj-validate-copied-example";
+    const finding = await fixtureFindingFor(missionId);
+    const payload = JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes: `<${EXAMPLE_PLACEHOLDERS.notes}>` });
+    const run = givenRecordedRun(missionId);
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([run, `{"tool": "validate_finding", "arguments": [${JSON.stringify(payload)}]}`, "Done."]),
+    );
+
+    const task = await createTask(VALIDATOR, "validate this finding", missionId);
+
+    const result = JSON.parse(task.messages.filter((m) => m.role === "tool").at(-1)!.content);
+    expect(result).toMatchObject({ tool: "validate_finding", success: false });
+    expect(result.message).toContain("placeholder from the tool's example");
+    const [unchanged] = getMissionFindings(missionId);
+    expect(unchanged.status).toBe(finding.status);
+    expect(unchanged.validatedBy).toBeUndefined();
   });
 
   it("refuses \"confirmed\" when the task has no completed run, and leaves the finding as it was", async () => {

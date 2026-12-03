@@ -102,6 +102,38 @@ const UPSERT_ASSET_TOOL = "upsert_asset";
 const VALIDATE_FINDING_TOOL = "validate_finding";
 const RECORDING_TOOLS = new Set([CREATE_FINDING_TOOL, UPSERT_ASSET_TOOL, VALIDATE_FINDING_TOOL]);
 
+/**
+ * The placeholders in the recording tools' worked examples. The examples used to be concrete (a
+ * reflected XSS on /search?q), and a 7b validator recorded that example's notes word for word as its
+ * verdict on an exposed .env file. Placeholders show the format without content worth copying, and a
+ * recording call that still carries one is refused (copiedExamplePlaceholder) - the compliance harness
+ * counts the same strings (toolCallCompliance.ts).
+ */
+export const EXAMPLE_PLACEHOLDERS = {
+  title: "what the tool output shows, in a few words",
+  description: "what you found and where",
+  target: "the host or URL from the tool output",
+  value: "the path, port or parameter it is about",
+  evidence: "the lines of tool output that show it",
+  assetValue: "the subdomain the tool output lists",
+  notes: "the command you ran and what its output showed",
+} as const;
+
+/** The refusal for a recording call that copied an example placeholder instead of filling it in. */
+function copiedExamplePlaceholder(tool: string, args: string[]): string | undefined {
+  const text = args.join("\n");
+  const copied = Object.values(EXAMPLE_PLACEHOLDERS).find((placeholder) => text.includes(placeholder));
+  if (!copied) return undefined;
+  return JSON.stringify({
+    tool,
+    status: "failed",
+    success: false,
+    message:
+      `Not recorded: "${copied}" is a placeholder from the tool's example, not something you found. ` +
+      "Fill in every field from this task's own tool output - if no output shows it, don't record it.",
+  });
+}
+
 /** The only agent offered validate_finding. Any agent could call it before, and the Web Analyzer
  * confirmed and re-rated findings on its own while enumerating. */
 export const VALIDATOR_AGENT_ID = "vulnerability-validator";
@@ -272,7 +304,21 @@ function buildMissionContextLines(mission: Mission | undefined): string[] {
   return lines;
 }
 
-async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | undefined, missionId: string): Promise<string> {
+/** What the preamble normally reads from the mission's live state. The tool-call compliance harness
+ * (toolCallCompliance.ts) passes it instead, so it sees the same catalog a real order would without a
+ * mission on disk. */
+export interface PreambleContext {
+  mission?: Mission;
+  hasFindings: boolean;
+  hasTechnologies: boolean;
+}
+
+export async function buildToolsPreamble(
+  agentId: string,
+  agent: AgentWithStatus | undefined,
+  missionId: string,
+  context?: PreambleContext,
+): Promise<string> {
   const allowed = agent?.execTools;
   // Only what can really run: a local model offered a tool that isn't installed will pick it, and the
   // failed request pauses the whole task for a human.
@@ -315,7 +361,7 @@ async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | unde
       : undefined;
 
   const findingsLine =
-    getMissionFindings(missionId).length > 0
+    (context ? context.hasFindings : getMissionFindings(missionId).length > 0)
       ? `- ${QUERY_FINDINGS_TOOL}: Query structured findings already discovered for this mission ` +
         "(ports, technologies, domains, vulnerabilities, etc.) instead of re-scanning or parsing raw " +
         'tool output yourself. Arguments: [] for every finding, a single-element array with a type ' +
@@ -326,7 +372,7 @@ async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | unde
       : undefined;
 
   const cveLine =
-    getTechnologies(missionId).length > 0
+    (context ? context.hasTechnologies : getTechnologies(missionId).length > 0)
       ? `- ${LOOKUP_CVES_TOOL}: Look up known CVEs for a technology/product from the public NVD ` +
         'database - arguments should be a single-element array with the product name, e.g. ' +
         `{"tool": "${LOOKUP_CVES_TOOL}", "arguments": ["nginx"]}. This makes a real network request ` +
@@ -338,10 +384,11 @@ async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | unde
     "describing one in your reply. Arguments should be a single-element array containing one JSON " +
     'object encoded as a string, e.g. {"tool": "' +
     CREATE_FINDING_TOOL +
-    '", "arguments": ["{\\"type\\":\\"potential_vulnerability\\",\\"severity\\":\\"high\\",' +
-    '\\"title\\":\\"Reflected XSS in search\\",\\"description\\":\\"...\\",\\"target\\":\\"example.com\\",' +
-    '\\"value\\":\\"/search?q\\",\\"parameter\\":\\"q\\",\\"impact\\":\\"...\\",' +
-    '\\"reproductionSteps\\":\\"...\\",\\"evidence\\":\\"...\\"}"]}. Required: type, severity, title, ' +
+    `", "arguments": ["{\\"type\\":\\"potential_vulnerability\\",\\"severity\\":\\"<severity>\\",` +
+    `\\"title\\":\\"<${EXAMPLE_PLACEHOLDERS.title}>\\",\\"description\\":\\"<${EXAMPLE_PLACEHOLDERS.description}>\\",` +
+    `\\"target\\":\\"<${EXAMPLE_PLACEHOLDERS.target}>\\",\\"value\\":\\"<${EXAMPLE_PLACEHOLDERS.value}>\\",` +
+    `\\"evidence\\":\\"<${EXAMPLE_PLACEHOLDERS.evidence}>\\"}"]} - replace every <...> with what this task's ` +
+    "tool output actually shows. Required: type, severity, title, " +
     `description, target, value. Valid types: ${VALID_FINDING_TYPES.join(", ")}. Valid severities: ` +
     `${VALID_SEVERITIES.join(", ")}. Optional: parameter, impact, reproductionSteps, evidence, ` +
     "confidence (0-1), tags (array of strings). Never use type \"confirmed_vulnerability\" yourself - " +
@@ -354,7 +401,7 @@ async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | unde
     "finding to log (plain recon, nothing interesting yet). Arguments should be a single-element " +
     'array containing one JSON object encoded as a string, e.g. {"tool": "' +
     UPSERT_ASSET_TOOL +
-    '", "arguments": ["{\\"type\\":\\"subdomain\\",\\"value\\":\\"api.example.com\\"}"]}. Required: ' +
+    `", "arguments": ["{\\"type\\":\\"subdomain\\",\\"value\\":\\"<${EXAMPLE_PLACEHOLDERS.assetValue}>\\"}"]}. Required: ` +
     `type, value. Valid types: ${VALID_ASSET_TYPES.join(", ")} - a path or file on a web server is a ` +
     'url, e.g. "http://example.com/admin". Optional: status ("active"|"inactive"|' +
     '"unverified", defaults to "active"), metadata (object). Re-registering the same (type, value) ' +
@@ -367,19 +414,21 @@ async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | unde
     "realistic, is it likely a duplicate, and what severity fits. Arguments should be a single-element " +
     'array containing one JSON object encoded as a string, e.g. {"tool": "' +
     VALIDATE_FINDING_TOOL +
-    '", "arguments": ["{\\"findingId\\":\\"<id>\\",\\"verdict\\":\\"confirmed\\",\\"severity\\":\\"high\\",' +
-    '\\"notes\\":\\"Reproduced against /search?q=<script>...; reflected unescaped in response body.\\"}"]}. ' +
+    `", "arguments": ["{\\"findingId\\":\\"<the finding's id>\\",\\"verdict\\":\\"<verdict>\\",` +
+    `\\"notes\\":\\"<${EXAMPLE_PLACEHOLDERS.notes}>\\"}"]} - write the notes from this task's own tool output. ` +
     'Required: findingId, verdict (one of "confirmed", "false_positive", "duplicate"), notes (your ' +
     "reasoning - always required, even for a false_positive/duplicate verdict). Optional: severity " +
     `(one of ${VALID_SEVERITIES.join(", ")}) if your review changes it. Reproduce the finding with a real ` +
     "tool before confirming it - \"confirmed\" is refused until this task has a completed tool run, and " +
     "any other verdict given without one is shown to the human as unverified. Does not require approval - it records data, it doesn't execute anything.";
 
-  let mission: Mission | undefined;
-  try {
-    mission = await getMission(missionId);
-  } catch (err) {
-    console.error(`[orchestrator] failed to load mission "${missionId}" for mission context:`, err);
+  let mission: Mission | undefined = context?.mission;
+  if (!context) {
+    try {
+      mission = await getMission(missionId);
+    } catch (err) {
+      console.error(`[orchestrator] failed to load mission "${missionId}" for mission context:`, err);
+    }
   }
   const missionLines = buildMissionContextLines(mission);
 
@@ -480,7 +529,7 @@ export function parseToolRequest(text: string): ToolRequest | undefined {
 
 /** Whether a reply with no tool request in it is the model writing a tool's result itself - never a
  * final answer, even though it would otherwise read as one. */
-function claimsToolResult(reply: string): boolean {
+export function claimsToolResult(reply: string): boolean {
   if (reply.includes("<tool_response>")) return true;
   return balancedObjectSpans(reply).some((span) => {
     try {
@@ -525,18 +574,27 @@ function writtenRecord(value: unknown, depth = 0): "finding" | "verdict" | undef
  * Either way nothing is recorded, and the next order starts from a gap. One more turn usually turns
  * it into a real call, and the note says to drop any claim no tool output shows.
  */
-function recordingCorrection(task: OrchestratorTask, reply: string): string | undefined {
-  if ((task.recordingCorrections ?? 0) >= MAX_RECORDING_CORRECTIONS) return undefined;
-
-  let written: "finding" | "verdict" | undefined;
+/** The first finding or verdict a reply writes out as JSON instead of passing to a tool, if any. */
+export function writtenRecordIn(reply: string): "finding" | "verdict" | undefined {
   for (const span of balancedObjectSpans(reply)) {
     try {
-      written = writtenRecord(JSON.parse(span));
+      const written = writtenRecord(JSON.parse(span));
+      if (written) return written;
     } catch {
-      continue;
+      // Not JSON - prose with braces in it.
     }
-    if (written) break;
   }
+  return undefined;
+}
+
+function recordingCorrection(task: OrchestratorTask, reply: string): string | undefined {
+  if ((task.recordingCorrections ?? 0) >= MAX_RECORDING_CORRECTIONS) return undefined;
+  return recordingCorrectionNote(task.agentId, task.messages, reply);
+}
+
+/** recordingCorrection without the per-task cap - also what the compliance harness replays. */
+export function recordingCorrectionNote(agentId: string, messages: ChatMessage[], reply: string): string | undefined {
+  const written = writtenRecordIn(reply);
   if (written === "finding") {
     return (
       `Nothing was recorded: your reply describes a finding as JSON but doesn't call ${CREATE_FINDING_TOOL}. ` +
@@ -548,10 +606,10 @@ function recordingCorrection(task: OrchestratorTask, reply: string): string | un
 
   // A validator that never called validate_finding at all - not one whose call was refused, which has
   // already been told why and what to do instead.
-  const triedVerdict = task.messages.some(
+  const triedVerdict = messages.some(
     (m) => m.role === "assistant" && parseToolRequests(m.content).some((r) => r.tool === VALIDATE_FINDING_TOOL),
   );
-  if (task.agentId === VALIDATOR_AGENT_ID && !triedVerdict) {
+  if (agentId === VALIDATOR_AGENT_ID && !triedVerdict) {
     return (
       `No verdict was recorded: call ${VALIDATE_FINDING_TOOL} with your verdict and notes before you finish - ` +
       'reply with {"tool": "' +
@@ -766,6 +824,8 @@ function parseCreateFindingArgs(args: string[]): { input: FindingCreateInput } |
  * other pseudo-tool.
  */
 async function runCreateFinding(missionId: string, agentId: string, args: string[]): Promise<string> {
+  const copied = copiedExamplePlaceholder(CREATE_FINDING_TOOL, args);
+  if (copied) return copied;
   const parsed = parseCreateFindingArgs(args);
   if ("error" in parsed) {
     return JSON.stringify({ tool: CREATE_FINDING_TOOL, status: "failed", success: false, message: parsed.error });
@@ -825,6 +885,8 @@ function parseUpsertAssetArgs(args: string[]): { input: AssetCreateInput } | { e
  * Asset via assetManager.ts#upsertAsset, same tool-result envelope shape as every other pseudo-tool.
  */
 async function runUpsertAsset(missionId: string, agentId: string, args: string[]): Promise<string> {
+  const copied = copiedExamplePlaceholder(UPSERT_ASSET_TOOL, args);
+  if (copied) return copied;
   const parsed = parseUpsertAssetArgs(args);
   if ("error" in parsed) {
     return JSON.stringify({ tool: UPSERT_ASSET_TOOL, status: "failed", success: false, message: parsed.error });
@@ -897,6 +959,8 @@ async function runValidateFinding(task: OrchestratorTask, args: string[]): Promi
       message: `${VALIDATE_FINDING_TOOL} is only available to the validator - record what you found with ${CREATE_FINDING_TOOL} instead.`,
     });
   }
+  const copied = copiedExamplePlaceholder(VALIDATE_FINDING_TOOL, args);
+  if (copied) return copied;
   const parsed = parseValidateFindingArgs(args);
   if ("error" in parsed) {
     return JSON.stringify({ tool: VALIDATE_FINDING_TOOL, status: "failed", success: false, message: parsed.error });
