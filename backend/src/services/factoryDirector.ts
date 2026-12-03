@@ -1,3 +1,4 @@
+import { sameLocationFindings } from "./findingLocation.js";
 import { isIP } from "node:net";
 import { getMission, updateMission } from "./missionManager.js";
 import { listAssets, upsertAsset } from "./assetManager.js";
@@ -120,7 +121,17 @@ export function webAnalyzerObjective(asset: Pick<Asset, "value" | "type">, known
   );
 }
 
-export function validatorObjective(finding: Pick<Finding, "id" | "title" | "target">): string {
+/** `alreadyConfirmed`: confirmed or reported findings at the same location (findingLocation.ts). A 7b
+ * validator given them only inside a query_findings list never called the finding a duplicate. */
+export function validatorObjective(
+  finding: Pick<Finding, "id" | "title" | "target">,
+  alreadyConfirmed: Pick<Finding, "id" | "title" | "type">[] = [],
+): string {
+  const duplicateHint = alreadyConfirmed.length
+    ? ` Already confirmed at the same location: ${alreadyConfirmed.map((f) => `"${f.title}" (id: ${f.id}, ${f.type})`).join("; ")}. ` +
+      'If this finding reports the same issue as one of them, record "duplicate" with duplicateOf set to that id; ' +
+      "if it is a different issue at the same place, judge it on its own."
+    : "";
   return (
     `Validate finding "${finding.title}" (id: ${finding.id}, target: ${finding.target}) for this ` +
     `mission. Call query_findings with ["${finding.id}"] for its full evidence, then reproduce it with ` +
@@ -128,7 +139,8 @@ export function validatorObjective(finding: Pick<Finding, "id" | "title" | "targ
     "<host>; for a web finding, http_request to the URL. Don't repeat a broad scan that already ran: " +
     "asking for an identical command again only returns its recorded output. Assess reproducibility, whether the " +
     "target is actually in scope, whether the evidence is sufficient, whether the impact is " +
-    "realistic, and whether this is likely a duplicate - then call validate_finding with your verdict."
+    "realistic, and whether this is likely a duplicate - then call validate_finding with your verdict." +
+    duplicateHint
   );
 }
 
@@ -174,7 +186,10 @@ function planSeeds(
     if (blocksReseed(existing, (wo) => wo.agentId === VALIDATOR_AGENT_ID && wo.relatedFindings.includes(finding.id))) continue;
     seeds.push({
       agentId: VALIDATOR_AGENT_ID,
-      objective: validatorObjective(finding),
+      objective: validatorObjective(
+        finding,
+        sameLocationFindings(finding, findings).filter((f) => f.status === "confirmed" || f.status === "reported"),
+      ),
       target: finding.target,
       priority: 8,
       relatedFindings: [finding.id],

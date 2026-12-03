@@ -92,6 +92,27 @@ describe("FindingDetails", () => {
     expect(onSelectRelated).toHaveBeenCalledWith(original);
   });
 
+  it("lists findings at the same place so a human can compare them", async () => {
+    const ffuf = fixtureFinding({ id: "ffuf", title: ".env (200)", status: "confirmed" });
+    const { onSelectRelated } = setup({
+      finding: fixtureFinding({ sameLocationAs: ["ffuf", "gone"] }),
+      findings: [ffuf],
+    });
+
+    expect(screen.getByText(/Same place on the target as/)).toBeInTheDocument();
+    expect(screen.getByText(/it may be the same issue/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: ".env (200)" }));
+    expect(onSelectRelated).toHaveBeenCalledWith(ffuf);
+  });
+
+  it("doesn't list them on a finding already settled as a duplicate", () => {
+    setup({
+      finding: fixtureFinding({ status: "duplicate", duplicateOf: "ffuf", sameLocationAs: ["ffuf"] }),
+      findings: [fixtureFinding({ id: "ffuf", title: ".env (200)" })],
+    });
+    expect(screen.queryByText(/Same place on the target as/)).not.toBeInTheDocument();
+  });
+
   it("says so when the finding a duplicate repeats is gone", () => {
     setup({ finding: fixtureFinding({ status: "duplicate", duplicateOf: "deleted" }) });
     expect(screen.getByText(/a finding that no longer exists/)).toBeInTheDocument();

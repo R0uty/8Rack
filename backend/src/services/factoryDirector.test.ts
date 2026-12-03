@@ -5,7 +5,7 @@ import { listAssets, upsertAsset } from "./assetManager.js";
 import { getMissionFindings } from "./findingsManager.js";
 import { createWorkOrder, dependenciesSatisfied, listWorkOrders, resumeWorkOrderIfReady, startWorkOrder, workOrderNeedsGuidance } from "./workOrderManager.js";
 import { MissionNotFoundError } from "./errors.js";
-import { advanceMission, previewAdvance } from "./factoryDirector.js";
+import { advanceMission, previewAdvance, validatorObjective } from "./factoryDirector.js";
 import type { Mission } from "../types/mission.js";
 import type { Asset } from "../types/asset.js";
 import type { Finding } from "../types/finding.js";
@@ -281,6 +281,22 @@ describe("advanceMission", () => {
       "mission-1",
       expect.objectContaining({ agentId: "vulnerability-validator", relatedFindings: ["finding-1"] }),
     );
+  });
+
+  it("tells the validator which confirmed findings are at the same place", async () => {
+    const mission = fixtureMission();
+    mockGetMission.mockResolvedValue(mission);
+    mockListAssets.mockReturnValue([fixtureAsset()]);
+    const confirmed = fixtureFinding({ id: "ffuf-1", type: "interesting_file", title: "search (200)", value: "search?q", status: "confirmed" });
+    const potential = fixtureFinding({ id: "finding-1", value: "/search?q", status: "potential" });
+    mockGetMissionFindings.mockReturnValue([confirmed, potential]);
+    const existingEnum = fixtureWorkOrder({ id: "wo-enum", agentId: "web-analyzer", target: "example.com", status: "completed" });
+    mockListWorkOrders.mockReturnValueOnce([existingEnum]).mockReturnValueOnce([existingEnum]);
+
+    await advanceMission("mission-1");
+
+    const input = mockCreateWorkOrder.mock.calls.map(([, i]) => i).find((i) => i.agentId === "vulnerability-validator");
+    expect(input?.objective).toContain('Already confirmed at the same location: "search (200)" (id: ffuf-1, interesting_file)');
   });
 
   it("advances mission status to 'recon' when no assets exist yet", async () => {
@@ -605,5 +621,20 @@ describe("previewAdvance", () => {
 
     mockGetMission.mockResolvedValue(fixtureMission({ scope: [] }));
     expect((await previewAdvance("mission-1")).blockedReason).toMatch(/no scope/);
+  });
+});
+
+describe("validatorObjective", () => {
+  const finding = { id: "f2", title: "Sensitive file /.env readable", target: "http://h" };
+
+  it("names confirmed findings at the same place and how to record a duplicate of one", () => {
+    const objective = validatorObjective(finding, [{ id: "f1", title: "Exposed .env file", type: "interesting_file" }]);
+    expect(objective).toContain('Already confirmed at the same location: "Exposed .env file" (id: f1, interesting_file)');
+    expect(objective).toContain('record "duplicate" with duplicateOf set to that id');
+    expect(objective).toContain("judge it on its own");
+  });
+
+  it("says nothing about duplicates when there are none to compare", () => {
+    expect(validatorObjective(finding)).not.toContain("Already confirmed");
   });
 });

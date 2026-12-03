@@ -79,6 +79,9 @@ export interface Finding {
    * backs this finding (only an agent's or a person's words do). Such findings are labelled "No run"
    * and left out of the report the dashboard builds on its own. */
   backedByRun?: boolean;
+  /** Other findings in the mission at the same place on the target - possible duplicates. Worked out per
+   * response like backedByRun. */
+  sameLocationAs?: string[];
   firstSeenAt: number;
   lastSeenAt: number;
   createdAt: number;

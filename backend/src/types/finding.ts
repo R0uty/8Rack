@@ -115,6 +115,9 @@ export interface Finding {
  * recorded runs (reportEvidence.ts#isBackedByRun), never stored. */
 export interface FindingView extends Finding {
   backedByRun: boolean;
+  /** Other findings in the mission at the same location (findingLocation.ts) - possible duplicates for a
+   * human to compare. Ids, oldest first; never stored. */
+  sameLocationAs: string[];
 }
 
 /** What a parser returns - findingsManager fills in id/missionId/status/history/timestamps/sourceCount

@@ -165,6 +165,11 @@ export function FindingDetails({ finding, findings, onClose, onUpdate, onSelectR
 
   const related = finding ? findings.filter((f) => f.id !== finding.id && f.target === finding.target) : [];
   const duplicateOriginal = finding?.duplicateOf ? findings.find((f) => f.id === finding.duplicateOf) : undefined;
+  // Not for a settled duplicate: its link above already says which one it repeats.
+  const sameLocation =
+    finding && finding.status !== "duplicate"
+      ? (finding.sameLocationAs ?? []).map((id) => findings.find((f) => f.id === id)).filter((f): f is Finding => f !== undefined)
+      : [];
   const metadataEntries = finding ? Object.entries(finding.metadata) : [];
 
   return (
@@ -200,6 +205,22 @@ export function FindingDetails({ finding, findings, onClose, onUpdate, onSelectR
               {finding.validationExecutionIds.length === 0
                 ? `Unverified: ${finding.validatedBy} gave this verdict without running any tool. Check the evidence before relying on it.`
                 : `Verdict by ${finding.validatedBy}, after ${finding.validationExecutionIds.length} tool run${finding.validationExecutionIds.length === 1 ? "" : "s"}.`}
+            </p>
+          )}
+
+          {sameLocation.length > 0 && (
+            <p className="mb-4 text-xs text-muted">
+              Same place on the target as{" "}
+              {sameLocation.map((other, i) => (
+                <span key={other.id}>
+                  {i > 0 && ", "}
+                  <button type="button" className="text-primary underline" onClick={() => onSelectRelated(other)}>
+                    {other.title}
+                  </button>{" "}
+                  ({other.status.replace(/_/g, " ")})
+                </span>
+              ))}
+              . Compare them before reporting both: it may be the same issue.
             </p>
           )}
 

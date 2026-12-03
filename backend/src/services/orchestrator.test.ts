@@ -1151,7 +1151,7 @@ describe("validate_finding tool", () => {
       const result = await verdictResult(missionId, { findingId: finding.id, verdict: "duplicate", notes: "Same as an existing one." });
 
       expect(result).toMatchObject({ tool: "validate_finding", success: false });
-      expect(result.message).toContain('needs "duplicateOf"');
+      expect(result.message).toContain('needs the earlier finding\'s id in "duplicateOf"');
       expect(getMissionFindings(missionId)[0].status).toBe(finding.status);
     });
 
@@ -1185,6 +1185,70 @@ describe("validate_finding tool", () => {
       expect(result).toMatchObject({ tool: "validate_finding", success: true });
       const updated = getMissionFindings(missionId).find((f) => f.id === repeat.id)!;
       expect(updated).toMatchObject({ status: "duplicate", duplicateOf: original.id });
+    });
+
+    async function twoFindings(missionId: string, repeatSeverity: "medium" | "high" = "medium") {
+      const original = await fixtureFindingFor(missionId);
+      const repeat = await createFinding(missionId, {
+        type: "potential_vulnerability",
+        severity: repeatSeverity,
+        title: "Repeat",
+        description: "Again.",
+        target: "example.com",
+        value: `/repeat-${repeatSeverity}`,
+      });
+      return { original, repeat };
+    }
+
+    it("takes the earlier finding from the notes when they name exactly one", async () => {
+      const missionId = "proj-dup-from-notes";
+      const { original, repeat } = await twoFindings(missionId);
+
+      const notes = `The finding is a duplicate of 'Reflected XSS' (id: ${original.id.toUpperCase()}).`;
+      const result = await verdictResult(missionId, { findingId: repeat.id, verdict: "duplicate", notes });
+
+      expect(result).toMatchObject({ success: true });
+      expect(getMissionFindings(missionId).find((f) => f.id === repeat.id)?.duplicateOf).toBe(original.id);
+    });
+
+    it("doesn't guess when the notes name two other findings", async () => {
+      const missionId = "proj-dup-two-in-notes";
+      const { original, repeat } = await twoFindings(missionId);
+      const third = await createFinding(missionId, {
+        type: "potential_vulnerability",
+        severity: "medium",
+        title: "Third",
+        description: "x",
+        target: "example.com",
+        value: "/third",
+      });
+
+      const notes = `Same as ${original.id} or ${third.id}.`;
+      const result = await verdictResult(missionId, { findingId: repeat.id, verdict: "duplicate", notes });
+
+      expect(result).toMatchObject({ success: false });
+      expect(result.message).toContain('needs the earlier finding\'s id in "duplicateOf"');
+    });
+
+    it("is refused when the earlier finding is rated lower, so a real issue isn't hidden behind a lesser one", async () => {
+      const missionId = "proj-dup-lower";
+      const { original, repeat } = await twoFindings(missionId, "high");
+
+      const result = await verdictResult(missionId, { findingId: repeat.id, verdict: "duplicate", notes: "Same.", duplicateOf: original.id });
+
+      expect(result).toMatchObject({ success: false });
+      expect(result.message).toContain("is rated medium, lower than this finding's high");
+      expect(getMissionFindings(missionId).find((f) => f.id === repeat.id)?.status).toBe("potential");
+
+      // The verdict's own severity counts: rated down to the original's, it is a repeat.
+      const lowered = await verdictResult(missionId, {
+        findingId: repeat.id,
+        verdict: "duplicate",
+        severity: "medium",
+        notes: "Same, overrated.",
+        duplicateOf: original.id,
+      });
+      expect(lowered).toMatchObject({ success: true });
     });
 
     it("is described in the preamble", async () => {
