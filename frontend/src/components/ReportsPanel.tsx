@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Download, FileText, Trash2 } from "lucide-react";
 import { Markdown } from "./Markdown";
-import { Button, EmptyState, GlassPanel, IconButton, SELECT_CLASS, Sheet, Skeleton, Notice } from "./ui";
+import { Button, EmptyState, GlassPanel, IconButton, SELECT_CLASS, Sheet, Skeleton, Notice, StatusPill } from "./ui";
 import { relativeTime } from "../lib/relativeTime";
 import { useAppNav } from "../lib/appNav";
 import { REPORT_STATUSES } from "../types/report";
@@ -17,6 +17,9 @@ interface ReportsPanelProps {
   onChangeStatus?: (id: string, status: ReportStatus) => void;
 }
 
+function proseIssuesLabel(count: number): string {
+  return `${count} unsupported statement${count === 1 ? "" : "s"}`;
+}
 
 function exportMarkdown(report: Report): void {
   const blob = new Blob([report.markdown], { type: "text/markdown" });
@@ -60,8 +63,17 @@ export function ReportsPanel({ reports, loading, error, onDelete, onChangeStatus
                 <FileText size={13} className="shrink-0 text-muted" />
                 <span className="truncate">{r.title}</span>
               </div>
-              <p className="mt-1 text-[11px] text-muted">
-                {r.findingIds.length} finding{r.findingIds.length === 1 ? "" : "s"} · {relativeTime(r.createdAt)}
+              <p className="mt-1 flex items-center gap-2 text-[11px] text-muted">
+                <span>
+                  {r.findingIds.length} finding{r.findingIds.length === 1 ? "" : "s"} · {relativeTime(r.createdAt)}
+                </span>
+                {(r.proseIssues?.length ?? 0) > 0 && (
+                  <span title="Statements the model wrote that the finding data doesn't support">
+                    <StatusPill tone="warning" dot={false} className="px-1.5 py-0 text-[10px]">
+                      {proseIssuesLabel(r.proseIssues!.length)}
+                    </StatusPill>
+                  </span>
+                )}
               </p>
             </button>
             {onChangeStatus && (
@@ -116,6 +128,12 @@ export function ReportsPanel({ reports, loading, error, onDelete, onChangeStatus
               Generated {relativeTime(openReport.createdAt)} by {openReport.agentId} ({openReport.model}) from{" "}
               {openReport.findingIds.length} finding{openReport.findingIds.length === 1 ? "" : "s"}.
             </p>
+            {(openReport.proseIssues?.length ?? 0) > 0 && (
+              <Notice tone="warning" className="mb-4">
+                {proseIssuesLabel(openReport.proseIssues!.length)}: the model wrote statements the finding data doesn't
+                support. They're listed under Prose Check. Correct or remove them before submitting.
+              </Notice>
+            )}
             <Markdown content={openReport.markdown} />
             <div className="mt-4">
               <Button variant="secondary" size="sm" icon={Download} onClick={() => exportMarkdown(openReport)}>

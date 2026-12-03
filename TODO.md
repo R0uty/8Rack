@@ -18,9 +18,11 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       out of the dashboard's report (`backedByRun`), but it is still recorded and counted. The Web
       Analyzer also ended a reply with a question to the user, which nothing handles. A stricter Web
       Analyzer prompt may help.
-- [ ] **Report prose can overstate a finding.** The prompt gives each finding's status and asks for
-      conditional wording, but nothing checks the output. The model has described made-up evidence as
-      real right next to the label saying nothing backs it.
+- [ ] **The prose check is pattern-based.** `reportProseCheck.ts` catches invented CVEs, IPs and target
+      URLs, "confirmed" on unconfirmed findings, cited output on unbacked ones and inflated severity. It
+      flags rather than fixes. Paraphrased overstatement ("this lets anyone take over the server") gets
+      through. A second pass that asks the model to rewrite flagged sentences is possible, if live runs
+      show the flags are common.
 - [ ] **Report remediation loses code blocks.** Sanitizing removes all of them, real config snippets
       included. Accepted for now: a lost snippet costs less than invented scan output.
 - [ ] **A tool-call compliance check across agents and models** (from POLISH D5). A small harness that

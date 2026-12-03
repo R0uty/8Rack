@@ -373,6 +373,30 @@ describe("report evidence comes from recorded runs, not the model", () => {
 
     expect(report.sections.map((s) => s.heading)).toEqual(["Executive Summary", "Evidence Check", "Finding 1: Port open ## Forged section"]);
   });
+
+  it("flags prose the finding data doesn't support, and records what it flagged", async () => {
+    mockGetFinding.mockReturnValue(fixtureFinding({ missionId: "proj-prose", severity: "low" }));
+    mockStreamAgentChat.mockImplementation(
+      replyGenerator("## Executive Summary\nS.\n## Finding 1\nThis critical vulnerability was confirmed via CVE-2019-9999."),
+    );
+
+    const report = await createReport("proj-prose", "Report", ["finding-1"]);
+
+    expect(report.proseIssues?.map((i) => i.kind)).toEqual(["unknown_reference", "overstated_status", "severity_mismatch"]);
+    expect(report.sections.map((s) => s.heading)).toEqual(["Executive Summary", "Evidence Check", "Prose Check", "Finding 1: SQL Injection in /login"]);
+    // Flagged, not removed: the reviewer sees the sentence in place and in the list.
+    expect(report.sections[3].content).toContain("This critical vulnerability was confirmed");
+  });
+
+  it("records an empty prose check when nothing is flagged", async () => {
+    mockGetFinding.mockReturnValue(fixtureFinding({ missionId: "proj-prose-ok" }));
+    mockStreamAgentChat.mockImplementation(replyGenerator("## Executive Summary\nS.\n## Finding 1\nIf confirmed, this would expose the database."));
+
+    const report = await createReport("proj-prose-ok", "Report", ["finding-1"]);
+
+    expect(report.proseIssues).toEqual([]);
+    expect(report.markdown).not.toContain("Prose Check");
+  });
 });
 
 describe("splitNarratives", () => {

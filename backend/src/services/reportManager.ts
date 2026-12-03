@@ -8,7 +8,8 @@ import { listMissionIds, readMissionJson, writeMissionJson } from "./missionStor
 import { onMissionDeleted } from "./missionManager.js";
 import { logActivity } from "./activityLog.js";
 import { FindingNotFoundError, NoFindingsSelectedError, OllamaRequestError, ReportNotFoundError } from "./errors.js";
-import type { Report, ReportSection, ReportStatus } from "../types/report.js";
+import { checkProse, renderProseCheck } from "./reportProseCheck.js";
+import type { ProseIssue, Report, ReportSection, ReportStatus } from "../types/report.js";
 import type { Finding } from "../types/finding.js";
 
 const reports = new Map<string, Report>();
@@ -138,10 +139,17 @@ export function splitNarratives(reply: string, findingCount: number): { summary:
   return { summary, narratives };
 }
 
-function assembleMarkdown(title: string, findings: Finding[], evidence: FindingEvidence[], reply: string): string {
+function assembleMarkdown(
+  title: string,
+  findings: Finding[],
+  evidence: FindingEvidence[],
+  reply: string,
+): { markdown: string; proseIssues: ProseIssue[] } {
   const { summary, narratives } = splitNarratives(reply, findings.length);
   const unbacked = evidence.filter((e) => e.recorded.length === 0).length;
-  return [
+  const proseIssues = checkProse(summary, narratives, findings, evidence);
+  const proseCheck = renderProseCheck(proseIssues);
+  const markdown = [
     `# ${title}`,
     `## Executive Summary\n\n${summary || NO_SUMMARY}`,
     ...(unbacked > 0
@@ -150,8 +158,10 @@ function assembleMarkdown(title: string, findings: Finding[], evidence: FindingE
             "Check those by hand before submitting this report.",
         ]
       : []),
+    ...(proseCheck ? [proseCheck] : []),
     ...findings.map((f, i) => renderFindingSection(f, i + 1, evidence[i], narratives[i])),
   ].join("\n\n");
+  return { markdown, proseIssues };
 }
 
 /**
@@ -226,7 +236,7 @@ export async function createReport(
 
   if (!reply.trim()) throw new OllamaRequestError("The model returned an empty report", 502);
 
-  const markdown = assembleMarkdown(title, findings, evidence, reply);
+  const { markdown, proseIssues } = assembleMarkdown(title, findings, evidence, reply);
 
   const agent = await getAgent(agentId);
   const report: Report = {
@@ -239,6 +249,7 @@ export async function createReport(
     markdown,
     sections: splitSections(markdown),
     status: "ai_generated",
+    proseIssues,
     createdAt: Date.now(),
   };
   reports.set(report.id, report);

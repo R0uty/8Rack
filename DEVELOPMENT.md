@@ -272,7 +272,17 @@ in control of what runs and against what.
   "Generate report now" takes only backed confirmed findings and says how many it left out. A human can
   still select one on the Findings page, which warns that the report will mark it as unbacked.
 - The prompt states each finding's status and asks for conditional wording when it isn't confirmed.
-  Nothing checks the prose.
+- **The prose is checked against the findings** (`reportProseCheck.ts#checkProse`, deterministic, no
+  extra model call). Each finding's narrative is checked against that finding:
+  - a CVE, IP or target-host URL that appears nowhere in the findings or their recorded output;
+  - "confirmed"/"exploited" wording on a finding that isn't confirmed;
+  - citing scan or tool output on a finding with no recorded output;
+  - a severity named above the finding's own.
+
+  The summary is checked for references only. Hedged sentences (if, would, not, needs…) are skipped.
+  Links to hosts other than the targets are treated as references and not checked. Flagged sentences
+  stay in place. They are listed in a "## Prose Check" section and stored as `Report.proseIssues`. The
+  Reports list labels the report "N unsupported statements", and opening it shows a warning.
 - Status is `draft / ai_generated / human_review / ready / submitted`, with any-to-any moves through
   PATCH. Generation streams NDJSON and returns 200. The raw stream is replaced by the assembled report
   when it finishes, and only the assembled report is stored.
