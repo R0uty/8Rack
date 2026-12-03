@@ -151,6 +151,28 @@ describe("FindingsView", () => {
     expect(mockUpdate).toHaveBeenCalledWith("finding-a", { status: "false_positive" });
   });
 
+  it("warns when a selection for a report includes a finding no run backs", async () => {
+    mockUseFindings.mockImplementation(() => ({
+      findings: [
+        fixtureFinding({ id: "b1", title: "Backed one", backedByRun: true }),
+        fixtureFinding({ id: "c1", title: "Claimed one", backedByRun: false }),
+      ],
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      create: mockCreate,
+      update: mockUpdate,
+      remove: vi.fn(),
+    }));
+    render(<FindingsView mission={missionA} />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByLabelText("Select Backed one"));
+    expect(screen.queryByText(/no tool run behind/)).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Select Claimed one"));
+    expect(screen.getByText(/1 of the selected findings has no tool run behind it/)).toBeInTheDocument();
+  });
+
   it("adds a finding by hand, using the target as its value when nothing more specific is given", async () => {
     setupFindings();
     render(<FindingsView mission={missionA} />);

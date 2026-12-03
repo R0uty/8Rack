@@ -59,6 +59,12 @@ describe("FindingsTable", () => {
     expect(screen.getByText(/No findings match/)).toBeInTheDocument();
   });
 
+  it("labels a finding no recorded run backs", () => {
+    renderTable({ findings: [fixtureFinding({ id: "a", title: "Backed", backedByRun: true }), fixtureFinding({ id: "b", title: "Claimed", backedByRun: false })] });
+    expect(screen.getAllByText("No run")).toHaveLength(1);
+    expect(screen.getByText("Claimed").parentElement).toHaveTextContent("No run");
+  });
+
   it("renders a row per finding with severity, type, title, target, tool, and confidence", () => {
     renderTable({ findings: [fixtureFinding()] });
     expect(screen.getByText("info")).toBeInTheDocument();

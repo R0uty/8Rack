@@ -126,8 +126,17 @@ export function FindingsTable({ findings: unsorted, onSelectFinding, selectedIds
                 </StatusPill>
               </td>
               <td className="whitespace-nowrap px-3 py-2 capitalize text-muted">{typeLabel(f.type)}</td>
-              <td className="max-w-[260px] truncate px-3 py-2 font-medium text-text" title={f.title}>
-                {f.title}
+              <td className="max-w-[260px] px-3 py-2 font-medium text-text" title={f.title}>
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate">{f.title}</span>
+                  {f.backedByRun === false && (
+                    <span className="shrink-0" title="No tool run recorded by 8Rack backs this finding">
+                      <StatusPill tone="warning" dot={false} className="px-1.5 py-0 text-[10px]">
+                        No run
+                      </StatusPill>
+                    </span>
+                  )}
+                </span>
               </td>
               <td className="max-w-[200px] truncate px-3 py-2 font-mono text-muted" title={f.target}>
                 {f.target}

@@ -7,8 +7,10 @@ import {
   searchFindings,
   updateFinding,
 } from "../services/findingsManager.js";
+import { isBackedByRun } from "../services/reportEvidence.js";
+import { listExecutions } from "../services/toolManager.js";
 import { FINDING_SEVERITIES, FINDING_STATUSES, FINDING_TYPES } from "../types/finding.js";
-import type { FindingCreateInput, FindingFilters, FindingPatchInput } from "../types/finding.js";
+import type { Finding, FindingCreateInput, FindingFilters, FindingPatchInput, FindingView } from "../types/finding.js";
 import { isOneOf } from "./validate.js";
 
 function parseFiltersFromQuery(query: Record<string, unknown>): FindingFilters {
@@ -24,6 +26,20 @@ function parseFiltersFromQuery(query: Record<string, unknown>): FindingFilters {
     if (!Number.isNaN(parsed)) filters.minConfidence = parsed;
   }
   return filters;
+}
+
+/** Adds `backedByRun` to every finding a route returns, so the UI can label the ones nothing ran for
+ * and keep them out of a report it builds on its own. A copy: the stored finding never carries it. */
+function withBacking(findings: Finding[]): FindingView[] {
+  const executionsByMission = new Map<string, ReturnType<typeof listExecutions>>();
+  return findings.map((f) => {
+    let executions = executionsByMission.get(f.missionId);
+    if (!executions) {
+      executions = listExecutions(f.missionId);
+      executionsByMission.set(f.missionId, executions);
+    }
+    return { ...f, backedByRun: isBackedByRun(f, executions) };
+  });
 }
 
 interface CreateFindingBody {
@@ -102,7 +118,7 @@ function missionIdOf(req: { params: Record<string, string> }): string {
 }
 
 missionFindingsRouter.get("/", (req, res) => {
-  res.json({ findings: listFindings(missionIdOf(req), parseFiltersFromQuery(req.query as Record<string, unknown>)) });
+  res.json({ findings: withBacking(listFindings(missionIdOf(req), parseFiltersFromQuery(req.query as Record<string, unknown>))) });
 });
 
 missionFindingsRouter.get("/search", (req, res) => {
@@ -111,7 +127,7 @@ missionFindingsRouter.get("/search", (req, res) => {
     res.status(400).json({ error: "q query parameter is required", code: "INVALID_REQUEST" });
     return;
   }
-  res.json({ findings: searchFindings(missionIdOf(req), q) });
+  res.json({ findings: withBacking(searchFindings(missionIdOf(req), q)) });
 });
 
 missionFindingsRouter.post("/", async (req, res, next) => {
@@ -125,7 +141,7 @@ missionFindingsRouter.post("/", async (req, res, next) => {
   }
   try {
     const finding = await createFinding(missionIdOf(req), body);
-    res.status(201).json({ finding });
+    res.status(201).json({ finding: withBacking([finding])[0] });
   } catch (err) {
     next(err);
   }
@@ -146,7 +162,7 @@ findingsRouter.patch("/:id", async (req, res, next) => {
   }
   try {
     const finding = await updateFinding(req.params.id, body);
-    res.json({ finding });
+    res.json({ finding: withBacking([finding])[0] });
   } catch (err) {
     next(err);
   }
@@ -167,7 +183,7 @@ findingsRouter.delete("/:id", async (req, res, next) => {
 findingsRouter.post("/:id/cve-lookup", async (req, res, next) => {
   try {
     const findings = await lookupCvesForFinding(req.params.id);
-    res.json({ findings });
+    res.json({ findings: withBacking(findings) });
   } catch (err) {
     next(err);
   }

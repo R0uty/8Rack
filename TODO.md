@@ -14,10 +14,10 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       already fetched in the same order. `http_request` is deliberately not reused, because a web
       response can change between requests. A per-task "you already fetched this" note, like the one for
       rejected repeats, might be enough.
-- [ ] **The Web Analyzer can still invent a finding and record it.** Findings written as text now get
-      one correction that says to record only what a tool's output shows (`recordingCorrection`), but
-      nothing checks a recorded `create_finding` against the task's runs. The Web Analyzer also ended a
-      reply with a question to the user, which nothing handles. A stricter Web Analyzer prompt may help.
+- [ ] **The Web Analyzer can still invent a finding and record it.** It's labelled "No run" and kept
+      out of the dashboard's report (`backedByRun`), but it is still recorded and counted. The Web
+      Analyzer also ended a reply with a question to the user, which nothing handles. A stricter Web
+      Analyzer prompt may help.
 - [ ] **Report prose can overstate a finding.** The prompt gives each finding's status and asks for
       conditional wording, but nothing checks the output. The model has described made-up evidence as
       real right next to the label saying nothing backs it.
@@ -78,8 +78,8 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 
 ## Engineering
 
-- [ ] **Route tests for the rest:** findings, assets, reports, scans and agents (missions, work orders
-      and tools have them; use `test-utils/httpHarness.ts`).
+- [ ] **Route tests for the rest:** assets, reports, scans and agents, and findings beyond
+      `backedByRun` (missions, work orders and tools have them; use `test-utils/httpHarness.ts`).
 - [ ] **One NDJSON helper.** `routes/reports.ts`, `routes/scanners.ts` and `routes/missions.ts` (events)
       each write their own lines and terminal error; `streamUtils.ts#pipeNdjsonStream` covers only chat.
 - [ ] **A shared status-transition helper.** Each service settles its own statuses. That's where most

@@ -109,6 +109,12 @@ export interface Finding {
   updatedAt: number;
 }
 
+/** A finding as the API returns it: `backedByRun` is worked out per response from the mission's
+ * recorded runs (reportEvidence.ts#isBackedByRun), never stored. */
+export interface FindingView extends Finding {
+  backedByRun: boolean;
+}
+
 /** What a parser returns - findingsManager fills in id/missionId/status/history/timestamps/sourceCount
  * on ingest, and wraps a raw `evidence` string into a single EvidenceItem. Parsers must never produce
  * type "confirmed_vulnerability" - only "potential_vulnerability"; promotion to confirmed is a

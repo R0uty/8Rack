@@ -180,6 +180,13 @@ export function FindingDetails({ finding, findings, onClose, onUpdate, onSelectR
             <StatusPill tone={STATUS_TONE[finding.status]}>{STATUS_VERB[finding.status]}</StatusPill>
           </div>
 
+          {finding.backedByRun === false && (
+            <p className="mb-4 rounded-lg border border-warning/30 bg-warning-dim px-2.5 py-2 text-xs text-warning">
+              No run: nothing 8Rack ran backs this finding, only what an agent or a person wrote. It stays out of
+              the dashboard&apos;s report unless you select it yourself.
+            </p>
+          )}
+
           {finding.validatedBy && finding.validationExecutionIds && (
             <p
               className={cn(

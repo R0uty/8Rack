@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectEvidence, renderFindingSection, sanitizeNarrative } from "./reportEvidence.js";
+import { collectEvidence, isBackedByRun, renderFindingSection, sanitizeNarrative } from "./reportEvidence.js";
 import type { EvidenceItem, Finding } from "../types/finding.js";
 import type { ExecutionRecord } from "../types/execTool.js";
 
@@ -49,6 +49,26 @@ function finding(overrides: Partial<Finding> = {}): Finding {
     ...overrides,
   };
 }
+
+describe("isBackedByRun", () => {
+  it("is true for a finding a run produced", () => {
+    expect(isBackedByRun(finding({ executionIds: ["a"] }), [])).toBe(true);
+  });
+
+  it("is true when a validator's verdict rests on a run", () => {
+    expect(isBackedByRun(finding({ validationExecutionIds: ["a"] }), [])).toBe(true);
+  });
+
+  it("is true when the finding's evidence quotes recorded tool output", () => {
+    const quoted = finding({ evidence: [evidence("8080/tcp open http-proxy")] });
+    expect(isBackedByRun(quoted, [execution("a", "PORT STATE SERVICE\n8080/tcp open http-proxy\n")])).toBe(true);
+  });
+
+  it("is false for a finding only an agent's words back", () => {
+    const claimed = finding({ evidence: [evidence("Reflected XSS: <script>alert(1)</script> came back unescaped")], validationExecutionIds: [] });
+    expect(isBackedByRun(claimed, [execution("a", "8080/tcp open http-proxy")])).toBe(false);
+  });
+});
 
 describe("collectEvidence", () => {
   it("trusts evidence linked to an execution that really exists", () => {
