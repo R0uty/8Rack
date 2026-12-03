@@ -126,6 +126,12 @@ in control of what runs and against what.
   those changes what the agent should do next.
 - **Things that look like calls but aren't:** result-shaped JSON is never treated as a request. A reply
   that only *claims* a result gets a correction instead of becoming the final answer.
+- **Recording examples are placeholders** (`EXAMPLE_PLACEHOLDERS`). The `create_finding`, `upsert_asset`
+  and `validate_finding` lines in the preamble show their format with `<...>` placeholders, not a
+  concrete example. A call whose arguments still carry one is refused, nothing is recorded, and the
+  agent is told to fill every field from its own tool output (`copiedExamplePlaceholder`). The old
+  concrete example, a reflected XSS on /search?q, was copied word for word into a 7b validator's
+  verdict on an exposed `.env` file in 5 of 5 samples. After the change: 0 of 10.
 - **Findings and verdicts written instead of recorded** (`recordingCorrection`): a reply that would
   end the task but holds a finding-shaped JSON object (`severity` plus `title` or `type`, also one level
   inside a wrapper such as `{"findings": [...]}`) and no tool call is sent back once. The note says
@@ -388,6 +394,30 @@ in control of what runs and against what.
   approves is `list_directory` on the workspace root. Anything else is rejected and fails the stage,
   so it never approves a scan on its own. The agent is a real model, so a run where it answers
   without using the tool fails stage 6; run it again before calling that a regression.
+- `cd backend && npm run compliance -- [--models a,b] [--samples N] [--scenarios id,id] [--json out.json]
+  [--verbose]` (`services/toolCallCompliance.ts`, CLI in `src/cli/`) measures how well a model follows
+  the tool-call convention. It needs Ollama, not the backend. It asks for model replies only: no tool
+  runs, nothing is recorded, and no mission data is touched.
+
+  Five scenarios cover the agents the factory runs:
+  - `recon-start`, `web-start` and `validator-start` use the Factory Director's own opening objectives
+    (`factoryDirector.ts#reconObjective` and its siblings).
+  - `web-record` adds a canned `.env` response.
+  - `validator-verdict` adds a canned query and a reproduction.
+
+  Each sample gets the real tools preamble (`buildToolsPreamble`, with a fixed in-memory mission). The
+  reply is classified as one of:
+  - `expected_call` or `other_call`;
+  - `unoffered_tool`;
+  - `copied_example`: arguments carrying one of the preamble's example placeholders
+    (`EXAMPLE_PLACEHOLDERS`). The orchestrator refuses such calls; the harness counts them;
+  - `written_record`, `claimed_result`, `malformed_call` or `plain_text`.
+
+  When a real task would send the reply back (`orchestrator.ts#recordingCorrectionNote`), the same note
+  is sent and the next reply is classified too ("after note"). Per scenario and model it prints the
+  share of replies that are on task, on task after the note, well-formed, and the call alone, plus a
+  count of each failure. Small samples vary from run to run, so compare a few runs before reading much
+  into one.
 - **Live checks matter here:** most real bugs in this project were found by running a mission against
   a local target, not by the unit suites. Use a throwaway mission with scope `127.0.0.1` (or a
   `127.0.0.2` server, so nmap can't reach anything else) and delete it afterwards. Tool approvals are

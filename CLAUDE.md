@@ -43,6 +43,7 @@ cd frontend && npm run dev    # vite                     -> http://localhost:517
 cd backend && npm run typecheck   # tsc --noEmit
 cd backend && npm run build       # tsc -> dist/
 cd backend && npm start           # node dist/index.js (run build first)
+cd backend && npm run compliance  # tool-call compliance harness against local Ollama (see DEVELOPMENT.md "Testing")
 
 # Frontend
 cd frontend && npx tsc -b         # typecheck (no separate `typecheck` script)

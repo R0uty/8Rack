@@ -1009,3 +1009,78 @@ Tests:
 - Mirror: 1.
 
 Backend 732, frontend 274.
+
+## A tool-call compliance harness (2026-12-03)
+
+The fifth tool-output grounding item, from POLISH D5. Until now, how well a small model followed the
+plain-text tool-call convention was known only from anecdotes in live runs.
+
+- New `services/toolCallCompliance.ts` and the CLI `src/cli/toolCallCompliance.ts`
+  (`npm run compliance`).
+  - Five scenarios cover the factory's three agents, using the director's real opening objectives.
+    Those are now exported from `factoryDirector.ts` (`reconObjective`, `webAnalyzerObjective`,
+    `validatorObjective`), so the harness can't drift from what orders actually get.
+  - Later-turn scenarios add canned tool results.
+  - Each sample gets the real tools preamble: `buildToolsPreamble` is now exported, with an optional
+    `PreambleContext` that supplies the mission and findings/technologies state without a mission on
+    disk.
+  - Replies are classified, never acted on.
+- Classifier outcomes:
+  - `expected_call` and `other_call`;
+  - `unoffered_tool`;
+  - `copied_example`: arguments carrying the preamble's worked-example text;
+  - `written_record`, `claimed_result`, `malformed_call` and `plain_text`.
+
+  A call alone in a code fence counts as "call only", because the parser's strict path accepts it and
+  every model tried writes one.
+- When a real task would send the reply back, the harness replays the orchestrator's own note and
+  classifies one more reply. The note logic was split out as `orchestrator.ts#recordingCorrectionNote`,
+  and `writtenRecordIn` and `claimsToolResult` are exported for the classifier.
+- First measurements, qwen2.5-coder:7b, 5 samples per scenario over three runs:
+  - The opening calls are reliable: 80-100% on task and 100% well-formed. The off-task calls were
+    `query_findings` before scanning, and once `list_directory` on the workspace.
+  - Recording the `.env` finding from output: 100%.
+  - The verdict after a reproduction was 0-20% on the first reply, which was prose. After the note, 5
+    of 5 replies in one run copied the `validate_finding` example's XSS notes. In another run 2 copied
+    them and 2 called it a "duplicate" with no basis. That gap is now in TODO.md.
+- qwen3.8:27b, 2 samples: all calls well-formed. At the verdict step it called `query_findings` to
+  check for duplicates rather than giving a verdict.
+
+Tests: new `toolCallCompliance.test.ts`, 18.
+
+Backend 750, frontend 274.
+
+## Recording examples are placeholders, and copying one is refused (2026-12-03)
+
+This is the first gap the compliance harness found, fixed and then measured again with it. The
+preamble's examples for the recording tools were concrete:
+- `create_finding`: "Reflected XSS in search" on `/search?q`;
+- `upsert_asset`: `api.example.com`;
+- `validate_finding`: notes reading "Reproduced against /search?q=<script>...".
+
+After reproducing an exposed `.env`, a qwen2.5-coder:7b validator first answered in prose. Once the
+recording note sent it back, it called `validate_finding` with those XSS notes word for word in 5 of 5
+samples, and in another run in 2 of 4. A real task has a completed run at that point, so the
+"confirmed" verdict would have been accepted.
+
+- `orchestrator.ts#EXAMPLE_PLACEHOLDERS`: the three examples now show only the format, with `<...>`
+  placeholders ("<the command you ran and what its output showed>"). Each example is followed by a line
+  saying to fill them from this task's tool output.
+- `copiedExamplePlaceholder`: a `create_finding`, `upsert_asset` or `validate_finding` call whose
+  arguments contain any placeholder is refused, and nothing is recorded. This check runs before parsing.
+- The harness's `copied_example` outcome now counts the same strings (`EXAMPLE_MARKERS` is
+  `Object.values(EXAMPLE_PLACEHOLDERS)`), so the two can't drift apart.
+- Re-measured: two runs, 5 samples each, qwen2.5-coder:7b.
+  - The verdict after the note was on task in 10 of 10 samples, and none copied a placeholder.
+  - The notes now describe the `.env` response, e.g. "accessible and contains sensitive information,
+    confirmed by the HTTP request".
+  - The other scenarios didn't get worse: `web-record` was 100% both times.
+- Still open: 4 of those 10 verdicts were "duplicate of an existing confirmed finding" when none
+  exists. Moved to TODO.md.
+
+Tests:
+- `orchestrator.test.ts`: 4. They check that the preamble has placeholders and no XSS example, and that
+  `validate_finding` (even with a run), `create_finding` and `upsert_asset` are each refused.
+- `toolCallCompliance.test.ts`: the copied-example case now uses a placeholder.
+
+Backend 754, frontend 274.

@@ -99,6 +99,39 @@ async function withScopeHosts(mission: Mission, assets: Asset[]): Promise<Asset[
  * testable end-to-end without depending on an LLM planning call. Idempotent against *concurrent*
  * duplicates (never seeds a second work order while a matching one is still in progress).
  */
+// The objectives each seeded order starts from. Exported so the tool-call compliance harness
+// (toolCallCompliance.ts) measures agents on exactly what the factory sends them.
+
+export function reconObjective(scope: string[]): string {
+  return (
+    `Perform initial reconnaissance on this mission's in-scope targets: ${scope.join(", ")}. Discover ` +
+    "subdomains, open ports, and running services, and register each one via the upsert_asset tool " +
+    "(or let create_finding's automatic asset-mirroring do it for you when you log a domain/" +
+    "subdomain/port/service/technology finding)."
+  );
+}
+
+export function webAnalyzerObjective(asset: Pick<Asset, "value" | "type">, knownServices: string[]): string {
+  return (
+    `Enumerate and analyze "${asset.value}" (${asset.type}) for this mission - identify running ` +
+    "services, technologies, and potential attack surface. Record anything notable via " +
+    "create_finding, and any further assets you discover via upsert_asset." +
+    (knownServices.length ? ` Already discovered on this mission: ${knownServices.join(", ")} - start from these rather than scanning again.` : "")
+  );
+}
+
+export function validatorObjective(finding: Pick<Finding, "id" | "title" | "target">): string {
+  return (
+    `Validate finding "${finding.title}" (id: ${finding.id}, target: ${finding.target}) for this ` +
+    `mission. Call query_findings with ["${finding.id}"] for its full evidence, then reproduce it with ` +
+    "one narrow, real check aimed at exactly this finding - for a port or service, nmap -sV -p <port> " +
+    "<host>; for a web finding, http_request to the URL. Don't repeat a broad scan that already ran: " +
+    "asking for an identical command again only returns its recorded output. Assess reproducibility, whether the " +
+    "target is actually in scope, whether the evidence is sufficient, whether the impact is " +
+    "realistic, and whether this is likely a duplicate - then call validate_finding with your verdict."
+  );
+}
+
 function planSeeds(
   mission: Mission,
   assets: Asset[],
@@ -116,11 +149,7 @@ function planSeeds(
   if (assets.length === 0 && mission.scope?.length && !blocksReseed(existing, (wo) => wo.agentId === RECON_AGENT_ID)) {
     seeds.push({
       agentId: RECON_AGENT_ID,
-      objective:
-        `Perform initial reconnaissance on this mission's in-scope targets: ${mission.scope.join(", ")}. Discover ` +
-        "subdomains, open ports, and running services, and register each one via the upsert_asset tool " +
-        "(or let create_finding's automatic asset-mirroring do it for you when you log a domain/" +
-        "subdomain/port/service/technology finding).",
+      objective: reconObjective(mission.scope),
       target: mission.scope[0],
       priority: 10,
     });
@@ -133,11 +162,7 @@ function planSeeds(
     if (hasBlockingWorkOrder(existing, (wo) => wo.agentId === WEB_ANALYZER_AGENT_ID && wo.target === asset.value)) continue;
     seeds.push({
       agentId: WEB_ANALYZER_AGENT_ID,
-      objective:
-        `Enumerate and analyze "${asset.value}" (${asset.type}) for this mission - identify running ` +
-        "services, technologies, and potential attack surface. Record anything notable via " +
-        "create_finding, and any further assets you discover via upsert_asset." +
-        (knownServices.length ? ` Already discovered on this mission: ${knownServices.join(", ")} - start from these rather than scanning again.` : ""),
+      objective: webAnalyzerObjective(asset, knownServices),
       target: asset.value,
       priority: 5,
       relatedAssets: [asset.id],
@@ -149,14 +174,7 @@ function planSeeds(
     if (blocksReseed(existing, (wo) => wo.agentId === VALIDATOR_AGENT_ID && wo.relatedFindings.includes(finding.id))) continue;
     seeds.push({
       agentId: VALIDATOR_AGENT_ID,
-      objective:
-        `Validate finding "${finding.title}" (id: ${finding.id}, target: ${finding.target}) for this ` +
-        `mission. Call query_findings with ["${finding.id}"] for its full evidence, then reproduce it with ` +
-        "one narrow, real check aimed at exactly this finding - for a port or service, nmap -sV -p <port> " +
-        "<host>; for a web finding, http_request to the URL. Don't repeat a broad scan that already ran: " +
-        "asking for an identical command again only returns its recorded output. Assess reproducibility, whether the " +
-        "target is actually in scope, whether the evidence is sufficient, whether the impact is " +
-        "realistic, and whether this is likely a duplicate - then call validate_finding with your verdict.",
+      objective: validatorObjective(finding),
       target: finding.target,
       priority: 8,
       relatedFindings: [finding.id],

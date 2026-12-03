@@ -25,9 +25,11 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       show the flags are common.
 - [ ] **Report remediation loses code blocks.** Sanitizing removes all of them, real config snippets
       included. Accepted for now: a lost snippet costs less than invented scan output.
-- [ ] **A tool-call compliance check across agents and models** (from POLISH D5). A small harness that
-      runs each agent's typical objective and counts well-formed tool calls. It would make the items
-      above measurable instead of anecdotal.
+- [ ] **A validator calls a finding a duplicate of nothing.** `npm run compliance` (2026-12-03,
+      qwen2.5-coder:7b, after the example fix): 4 of 10 verdicts on the `.env` scenario were "duplicate of an
+      existing confirmed finding", and there was no other finding. One fix is to require a `duplicateOf`
+      finding id that exists in the mission for that verdict, and refuse one without it. Re-measure with
+      the harness afterwards.
 
 ## Factory and data
 
