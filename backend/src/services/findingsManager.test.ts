@@ -166,6 +166,20 @@ describe("CRUD", () => {
     expect(events.some((e) => e.type === "finding_status_changed")).toBe(false);
   });
 
+  it("keeps a duplicate's link to the finding it repeats until another verdict or a human replaces it", async () => {
+    const missionId = randomUUID();
+    const [created] = await ingestExecution(fixtureExecution({ missionId }));
+    await validateFinding(created.id, "vulnerability-validator", "duplicate", "Same as the first", undefined, [], "orig-1");
+    expect(created.duplicateOf).toBe("orig-1");
+
+    await validateFinding(created.id, "vulnerability-validator", "false_positive", "Not reachable");
+    expect(created.duplicateOf).toBeUndefined();
+
+    await validateFinding(created.id, "vulnerability-validator", "duplicate", "Same as the first", undefined, [], "orig-1");
+    await updateFinding(created.id, { status: "confirmed" });
+    expect(created.duplicateOf).toBeUndefined();
+  });
+
   it("keeps the runs an agent's verdict rests on, and drops the verdict once a human changes the status", async () => {
     const missionId = randomUUID();
     const [created] = await ingestExecution(fixtureExecution({ missionId }));

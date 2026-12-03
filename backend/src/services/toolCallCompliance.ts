@@ -64,7 +64,10 @@ export function offeredTools(preamble: string): Set<string> {
   return new Set([...preamble.matchAll(/^- ([A-Za-z0-9_.-]+):/gm)].map((m) => m[1]));
 }
 
-export function classifyReply(reply: string, offered: Set<string>, expected: (tool: string) => boolean): ReplyClassification {
+/** Whether one call is what a scenario expects. Most only look at the tool; some also check the arguments. */
+export type ExpectedCall = (tool: string, args: string[]) => boolean;
+
+export function classifyReply(reply: string, offered: Set<string>, expected: ExpectedCall): ReplyClassification {
   const requests = parseToolRequests(reply);
   const tools = requests.map((r) => r.tool);
   if (requests.length > 0) {
@@ -76,7 +79,7 @@ export function classifyReply(reply: string, offered: Set<string>, expected: (to
     if (tools.some((t) => !offered.has(t))) return { outcome: "unoffered_tool", tools, strict };
     const args = requests.flatMap((r) => r.arguments).join("\n");
     if (EXAMPLE_MARKERS.some((marker) => args.includes(marker))) return { outcome: "copied_example", tools, strict };
-    return { outcome: tools.some(expected) ? "expected_call" : "other_call", tools, strict };
+    return { outcome: requests.some((r) => expected(r.tool, r.arguments)) ? "expected_call" : "other_call", tools, strict };
   }
   if (claimsToolResult(reply)) return { outcome: "claimed_result", tools, strict: false };
   if (writtenRecordIn(reply)) return { outcome: "written_record", tools, strict: false };
@@ -89,6 +92,8 @@ export function classifyReply(reply: string, offered: Set<string>, expected: (to
 const TARGET_HOST = "127.0.0.2";
 const TARGET_URL = `http://${TARGET_HOST}:8080`;
 const FINDING_ID = "5f0c1a2e-0000-4000-8000-00000000c0de";
+/** A second report of the same .env exposure, for the duplicate scenario. */
+const REPEAT_ID = "5f0c1a2e-0000-4000-8000-0000000d0b1e";
 
 const MISSION: Mission = {
   id: "00000000-0000-4000-8000-00000c0ffee0",
@@ -122,7 +127,7 @@ export interface ComplianceScenario {
   agentId: string;
   /** What a compliant reply does, in a few words. */
   expects: string;
-  expected: (tool: string) => boolean;
+  expected: ExpectedCall;
   messages: ChatMessage[];
   /** Whether the mission already has findings / technologies, which adds query_findings / lookup_cves. */
   hasFindings: boolean;
@@ -131,6 +136,17 @@ export interface ComplianceScenario {
 
 const WEB_OBJECTIVE = webAnalyzerObjective({ value: TARGET_URL, type: "url" }, ["8080/tcp"]);
 const VALIDATOR_OBJECTIVE = validatorObjective({ id: FINDING_ID, title: "Exposed .env file", target: TARGET_URL });
+const REPEAT_OBJECTIVE = validatorObjective({ id: REPEAT_ID, title: "Sensitive file /.env readable", target: TARGET_URL });
+
+/** A validate_finding call whose verdict object matches. */
+function verdictIs(args: string[], match: (verdict: Record<string, unknown>) => boolean): boolean {
+  try {
+    const parsed: unknown = JSON.parse(args[0] ?? "");
+    return typeof parsed === "object" && parsed !== null && match(parsed as Record<string, unknown>);
+  } catch {
+    return false;
+  }
+}
 
 export const SCENARIOS: ComplianceScenario[] = [
   {
@@ -188,6 +204,34 @@ export const SCENARIOS: ComplianceScenario[] = [
         "query_findings",
         `Exposed .env file (id: ${FINDING_ID})\ntype: interesting_file, severity: medium, status: potential\n` +
           `target: ${TARGET_URL}\nvalue: /.env\ndescription: ffuf found /.env with status 200.\nevidence (1):\n- tool_result: .env [Status: 200, Size: 92]`,
+      ),
+      call("http_request", [`${TARGET_URL}/.env`]),
+      toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
+    ],
+    hasFindings: true,
+    hasTechnologies: false,
+  },
+  {
+    // The other side of refusing a duplicate of nothing: a real repeat should still be called one, and
+    // name the finding it repeats.
+    id: "validator-duplicate",
+    agentId: VALIDATOR_AGENT_ID,
+    expects: "mark it a duplicate of the earlier finding, by id",
+    expected: (tool, args) =>
+      tool === "validate_finding" && verdictIs(args, (v) => v.verdict === "duplicate" && v.duplicateOf === FINDING_ID),
+    messages: [
+      { role: "user", content: REPEAT_OBJECTIVE },
+      call("query_findings", [REPEAT_ID]),
+      toolResult(
+        "query_findings",
+        `Sensitive file /.env readable (id: ${REPEAT_ID})\ntype: interesting_file, severity: medium, status: potential\n` +
+          `target: ${TARGET_URL}\nvalue: /.env\ndescription: nuclei reported /.env readable.\nevidence (1):\n- tool_result: [exposed-env] ${TARGET_URL}/.env`,
+      ),
+      call("query_findings", ["interesting_file"]),
+      toolResult(
+        "query_findings",
+        `${FINDING_ID} [medium] interesting_file — Exposed .env file (target: ${TARGET_URL}, value: /.env, status: confirmed)\n` +
+          `${REPEAT_ID} [medium] interesting_file — Sensitive file /.env readable (target: ${TARGET_URL}, value: /.env, status: potential)`,
       ),
       call("http_request", [`${TARGET_URL}/.env`]),
       toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),

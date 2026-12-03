@@ -390,6 +390,8 @@ export async function updateFinding(id: string, patch: FindingPatchInput): Promi
     // A human's status decision replaces whatever verdict an agent gave.
     finding.validatedBy = patch.validatedBy;
     delete finding.validationExecutionIds;
+    // A human marking it a duplicate doesn't say of what, so an agent's earlier link no longer applies.
+    delete finding.duplicateOf;
   }
   if (patch.severity !== undefined) finding.severity = patch.severity;
   if (patch.tags !== undefined) finding.tags = patch.tags;
@@ -426,6 +428,8 @@ export async function validateFinding(
   severity?: FindingSeverity,
   /** The real tool runs the validating task completed - empty when the verdict rests on nothing it ran. */
   executionIds: string[] = [],
+  /** For a "duplicate" verdict, the earlier finding it repeats (checked by the caller). */
+  duplicateOf?: string,
 ): Promise<Finding> {
   const finding = findings.get(findingId);
   if (!finding) throw new FindingNotFoundError(findingId);
@@ -438,6 +442,8 @@ export async function validateFinding(
   if (severity !== undefined) finding.severity = severity;
   finding.validatedBy = agentId;
   finding.validationExecutionIds = executionIds;
+  if (verdict === "duplicate" && duplicateOf) finding.duplicateOf = duplicateOf;
+  else delete finding.duplicateOf;
   if (!finding.relatedAgents.includes(agentId)) finding.relatedAgents.push(agentId);
   pushEvidence(finding, { type: "agent_reasoning", content: notes, createdAt: now, agentId });
   finding.updatedAt = now;

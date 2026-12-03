@@ -81,6 +81,22 @@ describe("FindingDetails", () => {
     expect(screen.getByText(/after 2 tool runs/)).toBeInTheDocument();
   });
 
+  it("links a duplicate to the finding it repeats", async () => {
+    const original = fixtureFinding({ id: "orig", title: "Exposed .env (first report)" });
+    const { onSelectRelated } = setup({
+      finding: fixtureFinding({ status: "duplicate", duplicateOf: "orig" }),
+      findings: [original],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Exposed .env (first report)" }));
+    expect(onSelectRelated).toHaveBeenCalledWith(original);
+  });
+
+  it("says so when the finding a duplicate repeats is gone", () => {
+    setup({ finding: fixtureFinding({ status: "duplicate", duplicateOf: "deleted" }) });
+    expect(screen.getByText(/a finding that no longer exists/)).toBeInTheDocument();
+  });
+
   it("shows no verdict note when no agent gave one", () => {
     setup({ finding: fixtureFinding({ status: "confirmed" }) });
     expect(screen.queryByText(/Unverified|Verdict by/)).not.toBeInTheDocument();

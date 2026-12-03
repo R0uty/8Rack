@@ -417,7 +417,9 @@ export async function buildToolsPreamble(
     `", "arguments": ["{\\"findingId\\":\\"<the finding's id>\\",\\"verdict\\":\\"<verdict>\\",` +
     `\\"notes\\":\\"<${EXAMPLE_PLACEHOLDERS.notes}>\\"}"]} - write the notes from this task's own tool output. ` +
     'Required: findingId, verdict (one of "confirmed", "false_positive", "duplicate"), notes (your ' +
-    "reasoning - always required, even for a false_positive/duplicate verdict). Optional: severity " +
+    'reasoning - always required, even for a false_positive/duplicate verdict). A "duplicate" also needs ' +
+    '"duplicateOf": the id of the earlier finding in this mission it repeats, from query_findings - with no ' +
+    "such finding it isn't a duplicate. Optional: severity " +
     `(one of ${VALID_SEVERITIES.join(", ")}) if your review changes it. Reproduce the finding with a real ` +
     "tool before confirming it - \"confirmed\" is refused until this task has a completed tool run, and " +
     "any other verdict given without one is shown to the human as unverified. Does not require approval - it records data, it doesn't execute anything.";
@@ -913,6 +915,8 @@ interface ValidateFindingInput {
   verdict: ValidationVerdict;
   severity?: FindingSeverity;
   notes: string;
+  /** The earlier finding this one repeats - required for a "duplicate" verdict. */
+  duplicateOf?: string;
 }
 
 /** Parses/validates the validate_finding pseudo-tool's single JSON-string argument, mirroring
@@ -922,7 +926,7 @@ function parseValidateFindingArgs(args: string[]): { input: ValidateFindingInput
   if ("error" in parsedArg) return parsedArg;
   const { obj } = parsedArg;
 
-  const { findingId, verdict, severity, notes } = obj;
+  const { findingId, verdict, severity, notes, duplicateOf } = obj;
 
   if (typeof findingId !== "string" || !findingId.trim()) return { error: '"findingId" is required.' };
   if (typeof verdict !== "string" || !VALID_VALIDATION_VERDICTS.includes(verdict as ValidationVerdict)) {
@@ -932,6 +936,13 @@ function parseValidateFindingArgs(args: string[]): { input: ValidateFindingInput
     return { error: `"severity" must be one of: ${VALID_SEVERITIES.join(", ")}.` };
   }
   if (typeof notes !== "string" || !notes.trim()) return { error: '"notes" is required - explain your reasoning.' };
+  if (verdict === "duplicate" && (typeof duplicateOf !== "string" || !duplicateOf.trim())) {
+    return {
+      error:
+        'A "duplicate" verdict needs "duplicateOf": the id of the earlier finding this one repeats, from query_findings. ' +
+        "If no other finding is the same issue, it isn't a duplicate.",
+    };
+  }
 
   return {
     input: {
@@ -939,6 +950,7 @@ function parseValidateFindingArgs(args: string[]): { input: ValidateFindingInput
       verdict: verdict as ValidationVerdict,
       severity: severity as FindingSeverity | undefined,
       notes,
+      ...(verdict === "duplicate" ? { duplicateOf: (duplicateOf as string).trim() } : {}),
     },
   };
 }
@@ -987,6 +999,23 @@ async function runValidateFinding(task: OrchestratorTask, args: string[]): Promi
     });
   }
 
+  // A 7b validator called an exposed .env "a duplicate of an existing confirmed finding" in 4 of 10
+  // samples with no other finding in the mission. A duplicate has to name what it repeats, and that has
+  // to be a different finding in this mission.
+  if (parsed.input.duplicateOf !== undefined) {
+    const original = getFinding(parsed.input.duplicateOf);
+    if (!original || original.missionId !== missionId || original.id === existing.id) {
+      return JSON.stringify({
+        tool: VALIDATE_FINDING_TOOL,
+        status: "failed",
+        success: false,
+        message:
+          `Not recorded: "duplicateOf" must be the id of another finding in this mission, and "${parsed.input.duplicateOf}" isn't. ` +
+          'Use query_findings to look for the earlier finding. If there is none, record "confirmed" or "false_positive" instead.',
+      });
+    }
+  }
+
   try {
     // The real runs this task completed or was handed (an identical earlier run's recorded output) -
     // what the verdict can rest on. None means the agent judged from the finding's own text alone,
@@ -1016,6 +1045,7 @@ async function runValidateFinding(task: OrchestratorTask, args: string[]): Promi
       parsed.input.notes,
       parsed.input.severity,
       ranExecutionIds,
+      parsed.input.duplicateOf,
     );
     return pseudoToolResult(VALIDATE_FINDING_TOOL, `Finding ${finding.id} marked "${finding.status}" by ${agentId}`);
   } catch (err) {
