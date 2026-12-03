@@ -1136,6 +1136,65 @@ describe("validate_finding tool", () => {
     );
   });
 
+  describe("a duplicate verdict", () => {
+    async function verdictResult(missionId: string, verdict: Record<string, unknown>) {
+      const call = `{"tool": "validate_finding", "arguments": [${JSON.stringify(JSON.stringify(verdict))}]}`;
+      mockStreamAgentChat.mockImplementation(repliesGenerator([call, "Done."]));
+      const task = await createTask(VALIDATOR, "validate this finding", missionId);
+      return JSON.parse(task.messages.filter((m) => m.role === "tool").at(-1)!.content);
+    }
+
+    it("is refused without duplicateOf, and the finding is left as it was", async () => {
+      const missionId = "proj-dup-missing";
+      const finding = await fixtureFindingFor(missionId);
+
+      const result = await verdictResult(missionId, { findingId: finding.id, verdict: "duplicate", notes: "Same as an existing one." });
+
+      expect(result).toMatchObject({ tool: "validate_finding", success: false });
+      expect(result.message).toContain('needs "duplicateOf"');
+      expect(getMissionFindings(missionId)[0].status).toBe(finding.status);
+    });
+
+    it("is refused when duplicateOf isn't another finding in this mission", async () => {
+      const missionId = "proj-dup-unknown";
+      const finding = await fixtureFindingFor(missionId);
+      const elsewhere = await fixtureFindingFor("proj-dup-other-mission");
+
+      for (const duplicateOf of ["no-such-finding", finding.id, elsewhere.id]) {
+        const result = await verdictResult(missionId, { findingId: finding.id, verdict: "duplicate", notes: "Same.", duplicateOf });
+        expect(result).toMatchObject({ success: false });
+        expect(result.message).toContain("must be the id of another finding in this mission");
+      }
+      expect(getMissionFindings(missionId)[0].duplicateOf).toBeUndefined();
+    });
+
+    it("records which finding it repeats", async () => {
+      const missionId = "proj-dup-ok";
+      const original = await fixtureFindingFor(missionId);
+      const repeat = await createFinding(missionId, {
+        type: "potential_vulnerability",
+        severity: "medium",
+        title: "XSS in search again",
+        description: "Same parameter.",
+        target: "example.com",
+        value: "/search?q=1",
+      });
+
+      const result = await verdictResult(missionId, { findingId: repeat.id, verdict: "duplicate", notes: "Same as the first.", duplicateOf: original.id });
+
+      expect(result).toMatchObject({ tool: "validate_finding", success: true });
+      const updated = getMissionFindings(missionId).find((f) => f.id === repeat.id)!;
+      expect(updated).toMatchObject({ status: "duplicate", duplicateOf: original.id });
+    });
+
+    it("is described in the preamble", async () => {
+      mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
+      await createTask(VALIDATOR, "objective", "proj-dup-preamble");
+      const [[request]] = mockStreamAgentChat.mock.calls;
+      expect(request.toolsPreamble).toContain('"duplicateOf": the id of the earlier finding');
+    });
+  });
+
   it("shows a placeholder example, not a concrete verdict worth copying", async () => {
     mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
     await createTask(VALIDATOR, "objective", "proj-validate-placeholder-preamble");

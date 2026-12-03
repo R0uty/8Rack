@@ -74,6 +74,7 @@ export interface Finding {
   /** The completed tool runs in the task that gave the agent's verdict. Empty means the agent decided
    * without running anything; undefined means no agent verdict (or one recorded before this existed). */
   validationExecutionIds?: string[];
+  duplicateOf?: string;
   /** Worked out by the API from the mission's recorded runs, not stored: false when no run 8Rack made
    * backs this finding (only an agent's or a person's words do). Such findings are labelled "No run"
    * and left out of the report the dashboard builds on its own. */

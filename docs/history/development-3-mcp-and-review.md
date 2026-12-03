@@ -1084,3 +1084,40 @@ Tests:
 - `toolCallCompliance.test.ts`: the copied-example case now uses a placeholder.
 
 Backend 754, frontend 274.
+
+## A duplicate verdict has to name what it repeats (2026-12-03)
+
+The compliance harness found a second gap after the placeholder fix. A qwen2.5-coder:7b validator gave
+4 of 10 verdicts on a lone `.env` finding as "duplicate of an existing confirmed finding", and the
+mission had no other finding. A duplicate verdict takes a finding out of the report, so an invented
+one hides a real issue.
+
+- `validate_finding` with `"duplicate"` now needs `duplicateOf`. Refused, with nothing recorded:
+  - a missing `duplicateOf` (at parse time);
+  - an id that isn't another finding in the same mission: unknown, the finding itself, or from
+    another mission (in `runValidateFinding`).
+
+  The preamble line and the validator's checklist item (5) say so.
+- The link is stored as `Finding.duplicateOf` (`findingsManager.ts#validateFinding`). A later
+  non-duplicate verdict clears it, and so does a human status change, since that doesn't say what the
+  finding duplicates. `FindingDetails` shows "Duplicate of <title>" as a link, or says that finding is
+  gone.
+- The harness has a new scenario, `validator-duplicate`: the same exposure reported twice, with both
+  listed by `query_findings`. It expects `"duplicate"` with `duplicateOf` set to the first finding.
+  `expected` now gets the call's arguments too (`ExpectedCall`).
+- Re-measured, qwen2.5-coder:7b:
+  - `validator-verdict`: 10 of 10 verdicts on task after the note, all `confirmed`. No invented
+    duplicates.
+  - `validator-duplicate`: 0 of 5. It confirmed the repeat instead. That's the milder failure, since
+    both findings rest on a real run. It is in TODO.md with an idea for a deterministic check. There is
+    no measurement from before this change, so it's unknown whether the model ever caught a real
+    duplicate.
+
+Tests:
+- `orchestrator.test.ts`: 4. They cover a missing id, a bad id (unknown, itself, another mission), the
+  link being recorded, and the preamble.
+- `findingsManager.test.ts`: 1, covering when the link is cleared.
+- `toolCallCompliance.test.ts`: 1.
+- `FindingDetails.test.tsx`: 2.
+
+Backend 760, frontend 276.

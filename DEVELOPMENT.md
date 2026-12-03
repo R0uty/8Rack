@@ -126,6 +126,12 @@ in control of what runs and against what.
   those changes what the agent should do next.
 - **Things that look like calls but aren't:** result-shaped JSON is never treated as a request. A reply
   that only *claims* a result gets a correction instead of becoming the final answer.
+- **A duplicate verdict names what it repeats.** `validate_finding` with `"duplicate"` needs
+  `duplicateOf`: the id of another finding in the same mission. Without it, or with an id that isn't
+  one, the verdict is refused and the finding is left alone. The id is stored as `Finding.duplicateOf`,
+  and the details drawer links to that finding. Any other verdict, or a human changing the status,
+  clears it. A 7b validator had called an exposed `.env` "a duplicate of an existing confirmed finding"
+  in 4 of 10 samples when there was no other finding.
 - **Recording examples are placeholders** (`EXAMPLE_PLACEHOLDERS`). The `create_finding`, `upsert_asset`
   and `validate_finding` lines in the preamble show their format with `<...>` placeholders, not a
   concrete example. A call whose arguments still carry one is refused, nothing is recorded, and the
@@ -404,6 +410,8 @@ in control of what runs and against what.
     (`factoryDirector.ts#reconObjective` and its siblings).
   - `web-record` adds a canned `.env` response.
   - `validator-verdict` adds a canned query and a reproduction.
+  - `validator-duplicate` gives the same `.env` reported twice, and expects `"duplicate"` with
+    `duplicateOf` set to the first one. Scenarios can check a call's arguments, not just its tool.
 
   Each sample gets the real tools preamble (`buildToolsPreamble`, with a fixed in-memory mission). The
   reply is classified as one of:

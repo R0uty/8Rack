@@ -103,6 +103,8 @@ export interface Finding {
   /** The completed tool runs in the task that gave the agent's verdict. Empty means the agent decided
    * without running anything; undefined means no agent verdict (or one recorded before this existed). */
   validationExecutionIds?: string[];
+  /** For a finding a validator marked "duplicate": the earlier finding in the same mission it repeats. */
+  duplicateOf?: string;
   firstSeenAt: number;
   lastSeenAt: number;
   createdAt: number;

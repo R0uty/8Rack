@@ -164,6 +164,7 @@ export function FindingDetails({ finding, findings, onClose, onUpdate, onSelectR
   };
 
   const related = finding ? findings.filter((f) => f.id !== finding.id && f.target === finding.target) : [];
+  const duplicateOriginal = finding?.duplicateOf ? findings.find((f) => f.id === finding.duplicateOf) : undefined;
   const metadataEntries = finding ? Object.entries(finding.metadata) : [];
 
   return (
@@ -199,6 +200,20 @@ export function FindingDetails({ finding, findings, onClose, onUpdate, onSelectR
               {finding.validationExecutionIds.length === 0
                 ? `Unverified: ${finding.validatedBy} gave this verdict without running any tool. Check the evidence before relying on it.`
                 : `Verdict by ${finding.validatedBy}, after ${finding.validationExecutionIds.length} tool run${finding.validationExecutionIds.length === 1 ? "" : "s"}.`}
+            </p>
+          )}
+
+          {finding.duplicateOf && (
+            <p className="mb-4 text-xs text-muted">
+              Duplicate of{" "}
+              {duplicateOriginal ? (
+                <button type="button" className="text-primary underline" onClick={() => onSelectRelated(duplicateOriginal)}>
+                  {duplicateOriginal.title}
+                </button>
+              ) : (
+                "a finding that no longer exists"
+              )}
+              .
             </p>
           )}
 

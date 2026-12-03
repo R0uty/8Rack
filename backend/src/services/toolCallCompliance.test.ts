@@ -85,12 +85,22 @@ describe("SCENARIOS", () => {
   it("covers the three agents the factory runs, each expecting something offered to it", () => {
     expect(new Set(SCENARIOS.map((s) => s.agentId))).toEqual(new Set(["recon-agent", "web-analyzer", "vulnerability-validator"]));
     const recordScenario = SCENARIOS.find((s) => s.id === "web-record")!;
-    expect(recordScenario.expected("create_finding")).toBe(true);
-    expect(recordScenario.expected("nmap")).toBe(false);
+    expect(recordScenario.expected("create_finding", [])).toBe(true);
+    expect(recordScenario.expected("nmap", [])).toBe(false);
     const start = SCENARIOS.find((s) => s.id === "recon-start")!;
-    expect(start.expected("nmap")).toBe(true);
-    expect(start.expected("read_file")).toBe(false);
-    expect(start.expected("create_finding")).toBe(false);
+    expect(start.expected("nmap", [])).toBe(true);
+    expect(start.expected("read_file", [])).toBe(false);
+    expect(start.expected("create_finding", [])).toBe(false);
+  });
+
+  it("expects a real duplicate to be called one, naming the earlier finding", () => {
+    const dup = SCENARIOS.find((s) => s.id === "validator-duplicate")!;
+    const verdict = (v: object) => [JSON.stringify(v)];
+    const original = "5f0c1a2e-0000-4000-8000-00000000c0de";
+    expect(dup.expected("validate_finding", verdict({ verdict: "duplicate", duplicateOf: original, notes: "x" }))).toBe(true);
+    expect(dup.expected("validate_finding", verdict({ verdict: "duplicate", notes: "x" }))).toBe(false);
+    expect(dup.expected("validate_finding", verdict({ verdict: "confirmed", notes: "x" }))).toBe(false);
+    expect(dup.expected("validate_finding", ["not json"])).toBe(false);
   });
 });
 
