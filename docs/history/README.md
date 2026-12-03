@@ -82,6 +82,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - MCP scanner runs are reused too (2026-11-24)
 - Agents are told where MCP tool paths resolve (2026-11-25)
 - A validator can't confirm without a run (2026-12-03)
+- Findings and verdicts written as text are sent back (2026-12-03)
 
 ## Plans and lists
 

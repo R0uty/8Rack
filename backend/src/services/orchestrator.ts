@@ -147,6 +147,9 @@ export interface OrchestratorTask {
   /** The share of `toolCallCount` that went to RECORDING_TOOLS, which have their own cap. Missing on
    * tasks saved before it existed, where every call counted against MAX_ORCHESTRATOR_TOOL_CALLS. */
   recordCallCount?: number;
+  /** How many times this task's final reply was sent back because it wrote a finding or verdict as
+   * text instead of recording it (see recordingCorrection). Capped by MAX_RECORDING_CORRECTIONS. */
+  recordingCorrections?: number;
   /** Further calls from a reply that requested several, run in order before the model is asked
    * again. Dropped when a human rejects one, a run fails or a human steers the task, since those
    * change what the agent should do next. */
@@ -487,6 +490,77 @@ function claimsToolResult(reply: string): boolean {
       return false;
     }
   });
+}
+
+/** How many times one task's reply is sent back for writing a finding or verdict as text. One is
+ * usually enough for a small model to resend it as a tool call; past that it's not going to. */
+const MAX_RECORDING_CORRECTIONS = 2;
+
+/** Whether a parsed JSON value is, or holds (one level down, e.g. {"findings": [...]}), a finding or a
+ * verdict written out instead of passed to a tool. A tool request or result has a `tool` key; this
+ * shape doesn't. */
+function writtenRecord(value: unknown, depth = 0): "finding" | "verdict" | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = writtenRecord(item, depth);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null || "tool" in value) return undefined;
+  if ("findingId" in value && "verdict" in value) return "verdict";
+  if ("severity" in value && ("title" in value || "type" in value)) return "finding";
+  if (depth > 0) return undefined;
+  for (const nested of Object.values(value)) {
+    const found = writtenRecord(nested, depth + 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The note to send back when a reply that would end the task has written a finding or a verdict
+ * instead of recording it, or undefined to let it end. Small models write findings as markdown JSON
+ * with no tool call (one was an invented XSS), and validators reason to a verdict and stop in prose.
+ * Either way nothing is recorded, and the next order starts from a gap. One more turn usually turns
+ * it into a real call, and the note says to drop any claim no tool output shows.
+ */
+function recordingCorrection(task: OrchestratorTask, reply: string): string | undefined {
+  if ((task.recordingCorrections ?? 0) >= MAX_RECORDING_CORRECTIONS) return undefined;
+
+  let written: "finding" | "verdict" | undefined;
+  for (const span of balancedObjectSpans(reply)) {
+    try {
+      written = writtenRecord(JSON.parse(span));
+    } catch {
+      continue;
+    }
+    if (written) break;
+  }
+  if (written === "finding") {
+    return (
+      `Nothing was recorded: your reply describes a finding as JSON but doesn't call ${CREATE_FINDING_TOOL}. ` +
+      "Record only what a tool's output in this task actually shows - reply with " +
+      `{"tool": "${CREATE_FINDING_TOOL}", "arguments": ["<the finding object, encoded as a string>"]} for each one. ` +
+      "Drop any finding no tool output supports. If there is nothing to record, answer in plain text without the JSON."
+    );
+  }
+
+  // A validator that never called validate_finding at all - not one whose call was refused, which has
+  // already been told why and what to do instead.
+  const triedVerdict = task.messages.some(
+    (m) => m.role === "assistant" && parseToolRequests(m.content).some((r) => r.tool === VALIDATE_FINDING_TOOL),
+  );
+  if (task.agentId === VALIDATOR_AGENT_ID && !triedVerdict) {
+    return (
+      `No verdict was recorded: call ${VALIDATE_FINDING_TOOL} with your verdict and notes before you finish - ` +
+      'reply with {"tool": "' +
+      VALIDATE_FINDING_TOOL +
+      '", "arguments": ["<{findingId, verdict, notes} encoded as a string>"]}. ' +
+      '"confirmed" needs a completed tool run in this task; if you couldn\'t reproduce it, record "false_positive".'
+    );
+  }
+  return undefined;
 }
 
 async function collectAgentReply(
@@ -1190,6 +1264,14 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
             error: "That was a tool result you wrote yourself - nothing ran. Request a tool to run it, or answer in plain text if you're finished.",
           }),
         });
+        return advance(task, onChunk, signal);
+      }
+      const correction = recordingCorrection(task, reply);
+      if (correction !== undefined) {
+        // Not a tool call: MAX_RECORDING_CORRECTIONS bounds it, and spending one would clear the work
+        // order's "no tool used" mark for a task that still ends up recording nothing.
+        task.recordingCorrections = (task.recordingCorrections ?? 0) + 1;
+        task.messages.push({ role: "tool", content: JSON.stringify({ error: correction }) });
         return advance(task, onChunk, signal);
       }
       task.status = "completed";

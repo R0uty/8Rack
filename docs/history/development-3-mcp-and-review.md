@@ -917,3 +917,27 @@ Tests in `orchestrator.test.ts`: 3 new. They cover `confirmed` refused with no r
 unchanged, a rejected run not counting, and `false_positive` accepted without a run. Three existing
 tests that confirmed with no run now either use a recorded run or refute. Backend 707. Not run live
 yet.
+
+## Findings and verdicts written as text are sent back (2026-12-03)
+
+The second tool-output grounding fix. In the 2026-11-23 MCP mission the Web Analyzer wrote its
+findings as markdown JSON with no tool call, one of them an invented XSS, so nothing was recorded. On
+2026-11-21 a validator ran its check, reasoned to a verdict and stopped in prose. Both ended the task
+with nothing recorded.
+
+- `recordingCorrection` runs on a reply that would end the task. It finds a finding-shaped object
+  (`severity` plus `title`/`type`, also one level inside a wrapper) or, for the validator, a task that
+  never called `validate_finding`, and sends one note back instead of ending:
+  - for a finding, nothing was recorded, the `create_finding` form, and to drop anything no tool
+    output in the task supports;
+  - for the validator, to record a verdict, that `confirmed` needs a run, and to use `false_positive`
+    otherwise.
+- At most `MAX_RECORDING_CORRECTIONS` (2) per task. Corrections don't count as tool calls, so an order
+  that still records nothing keeps "no tool used".
+- A validator whose `validate_finding` was refused isn't asked again. It already got a reason (for
+  example the new run requirement for `confirmed`).
+- Not covered: a finding recorded with `create_finding` that no run supports. That stays in `TODO.md`.
+
+Tests: 6 in `orchestrator.test.ts`. They cover a corrected finding getting recorded, a nested wrapper,
+the cap, plain prose left alone, a validator asked for its verdict, and a refused validator not asked
+again. Backend 713. Not run live yet.
