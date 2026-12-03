@@ -162,6 +162,43 @@ describe("runCompliance", () => {
     expect(formatSummaries(summarize([{ ...sample, afterCorrection: "copied_example" }]))).toContain("after note: copied_example 1");
   });
 
+  it("sends back a duplicate of a lower-rated finding the way the orchestrator refuses it", async () => {
+    vi.mocked(getAgent).mockResolvedValue({ ...agent, id: "vulnerability-validator" });
+    const listing = "5f0c1a2e-0000-4000-8000-00000000d1d1";
+    const issue = "5f0c1a2e-0000-4000-8000-0000000055e5";
+    replies(
+      JSON.stringify({ tool: "validate_finding", arguments: [JSON.stringify({ findingId: issue, verdict: "duplicate", duplicateOf: listing, notes: "Same place." })] }),
+      JSON.stringify({ tool: "validate_finding", arguments: [JSON.stringify({ findingId: issue, verdict: "confirmed", notes: "Script ran." })] }),
+    );
+
+    const [sample] = await runCompliance({ models: [undefined], samples: 1, scenarioIds: ["validator-same-place"] });
+
+    expect(sample).toMatchObject({ outcome: "other_call", afterCorrection: "expected_call" });
+    const sentBack = vi.mocked(streamAgentChat).mock.calls.at(-1)![0].messages.at(-1)!.content;
+    expect(sentBack).toContain("is rated info, lower than this finding's high");
+  });
+
+  it("accepts a real duplicate named only in the notes, as the orchestrator does", async () => {
+    vi.mocked(getAgent).mockResolvedValue({ ...agent, id: "vulnerability-validator" });
+    replies(
+      JSON.stringify({
+        tool: "validate_finding",
+        arguments: [
+          JSON.stringify({
+            findingId: "5f0c1a2e-0000-4000-8000-0000000d0b1e",
+            verdict: "duplicate",
+            notes: "A duplicate of 'Exposed .env file' (id: 5f0c1a2e-0000-4000-8000-00000000c0de).",
+          }),
+        ],
+      }),
+    );
+
+    const [sample] = await runCompliance({ models: [undefined], samples: 1, scenarioIds: ["validator-duplicate"] });
+
+    expect(sample).toMatchObject({ outcome: "expected_call" });
+    expect(sample.afterCorrection).toBeUndefined();
+  });
+
   it("doesn't send back a reply a real task would accept", async () => {
     replies("Nothing notable on this host.");
 

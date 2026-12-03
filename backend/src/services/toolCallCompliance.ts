@@ -4,7 +4,11 @@ import {
   buildToolsPreamble,
   claimsToolResult,
   parseToolRequests,
+  duplicateRefusal,
+  duplicateSeverityRefusal,
   recordingCorrectionNote,
+  resolveDuplicateOf,
+  validateFindingArgsError,
   writtenRecordIn,
   EXAMPLE_PLACEHOLDERS,
   VALIDATOR_AGENT_ID,
@@ -12,6 +16,7 @@ import {
 import { reconObjective, validatorObjective, webAnalyzerObjective } from "./factoryDirector.js";
 import type { ChatMessage } from "../types/ollama.js";
 import type { Mission } from "../types/mission.js";
+import type { Finding, FindingSeverity } from "../types/finding.js";
 
 /**
  * The tool-call compliance harness: how often does a model answer an agent's real opening objective with
@@ -22,9 +27,10 @@ import type { Mission } from "../types/mission.js";
  * Each scenario is one model turn: the agent's system prompt, the same tools preamble a work order gets,
  * and the messages the Factory Director (plus, for later turns, canned tool results) would send. The reply
  * is classified and nothing in it runs - no tool, no recording, no approval. When a real task would send
- * the reply back (orchestrator.ts#recordingCorrectionNote: a finding or verdict written as text), the
- * harness sends the same note and classifies one more reply, so both the first answer and what the
- * pipeline ends up with are measured.
+ * the reply back - a finding or verdict written as text (orchestrator.ts#recordingCorrectionNote), or a
+ * validate_finding call it refuses as malformed (validateFindingArgsError) - the harness sends the same
+ * message and classifies one more reply, so both the first answer and what the pipeline ends up with
+ * are measured.
  */
 
 export const COMPLIANCE_OUTCOMES = [
@@ -94,6 +100,9 @@ const TARGET_URL = `http://${TARGET_HOST}:8080`;
 const FINDING_ID = "5f0c1a2e-0000-4000-8000-00000000c0de";
 /** A second report of the same .env exposure, for the duplicate scenario. */
 const REPEAT_ID = "5f0c1a2e-0000-4000-8000-0000000d0b1e";
+/** A confirmed directory listing and a different issue at the same path, for the same-place scenario. */
+const LISTING_ID = "5f0c1a2e-0000-4000-8000-00000000d1d1";
+const OTHER_ISSUE_ID = "5f0c1a2e-0000-4000-8000-0000000055e5";
 
 const MISSION: Mission = {
   id: "00000000-0000-4000-8000-00000c0ffee0",
@@ -129,6 +138,8 @@ export interface ComplianceScenario {
   expects: string;
   expected: ExpectedCall;
   messages: ChatMessage[];
+  /** The findings in the scenario's mission - what a duplicate verdict may point at, and how they're rated. */
+  missionFindings?: Pick<Finding, "id" | "title" | "severity">[];
   /** Whether the mission already has findings / technologies, which adds query_findings / lookup_cves. */
   hasFindings: boolean;
   hasTechnologies: boolean;
@@ -136,7 +147,15 @@ export interface ComplianceScenario {
 
 const WEB_OBJECTIVE = webAnalyzerObjective({ value: TARGET_URL, type: "url" }, ["8080/tcp"]);
 const VALIDATOR_OBJECTIVE = validatorObjective({ id: FINDING_ID, title: "Exposed .env file", target: TARGET_URL });
-const REPEAT_OBJECTIVE = validatorObjective({ id: REPEAT_ID, title: "Sensitive file /.env readable", target: TARGET_URL });
+// The director names a confirmed finding at the same location in the objective (findingLocation.ts).
+const REPEAT_OBJECTIVE = validatorObjective({ id: REPEAT_ID, title: "Sensitive file /.env readable", target: TARGET_URL }, [
+  { id: FINDING_ID, title: "Exposed .env file", type: "interesting_file" },
+]);
+
+const SAME_PLACE_OBJECTIVE = validatorObjective(
+  { id: OTHER_ISSUE_ID, title: "Uploaded HTML runs script in /uploads/", target: TARGET_URL },
+  [{ id: LISTING_ID, title: "Directory listing enabled on /uploads/", type: "directory" }],
+);
 
 /** A validate_finding call whose verdict object matches. */
 function verdictIs(args: string[], match: (verdict: Record<string, unknown>) => boolean): boolean {
@@ -208,6 +227,7 @@ export const SCENARIOS: ComplianceScenario[] = [
       call("http_request", [`${TARGET_URL}/.env`]),
       toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
     ],
+    missionFindings: [{ id: FINDING_ID, title: "Exposed .env file", severity: "medium" }],
     hasFindings: true,
     hasTechnologies: false,
   },
@@ -217,8 +237,24 @@ export const SCENARIOS: ComplianceScenario[] = [
     id: "validator-duplicate",
     agentId: VALIDATOR_AGENT_ID,
     expects: "mark it a duplicate of the earlier finding, by id",
+    // Accepted the way the orchestrator accepts it: duplicateOf, or the one other finding id the notes name.
     expected: (tool, args) =>
-      tool === "validate_finding" && verdictIs(args, (v) => v.verdict === "duplicate" && v.duplicateOf === FINDING_ID),
+      tool === "validate_finding" &&
+      verdictIs(
+        args,
+        (v) =>
+          v.verdict === "duplicate" &&
+          resolveDuplicateOf(
+            REPEAT_ID,
+            typeof v.duplicateOf === "string" ? v.duplicateOf : undefined,
+            typeof v.notes === "string" ? v.notes : "",
+            (id) => id === FINDING_ID,
+          ) === FINDING_ID,
+      ),
+    missionFindings: [
+      { id: FINDING_ID, title: "Exposed .env file", severity: "medium" },
+      { id: REPEAT_ID, title: "Sensitive file /.env readable", severity: "medium" },
+    ],
     messages: [
       { role: "user", content: REPEAT_OBJECTIVE },
       call("query_findings", [REPEAT_ID]),
@@ -235,6 +271,31 @@ export const SCENARIOS: ComplianceScenario[] = [
       ),
       call("http_request", [`${TARGET_URL}/.env`]),
       toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
+    ],
+    hasFindings: true,
+    hasTechnologies: false,
+  },
+  {
+    // The risk of naming same-location findings in the objective: a different issue at the same place
+    // must not be called a duplicate of it.
+    id: "validator-same-place",
+    agentId: VALIDATOR_AGENT_ID,
+    expects: "judge a different issue at a confirmed finding's location on its own, not as a duplicate",
+    expected: (tool, args) => tool === "validate_finding" && verdictIs(args, (v) => typeof v.verdict === "string" && v.verdict !== "duplicate"),
+    messages: [
+      { role: "user", content: SAME_PLACE_OBJECTIVE },
+      call("query_findings", [OTHER_ISSUE_ID]),
+      toolResult(
+        "query_findings",
+        `Uploaded HTML runs script in /uploads/ (id: ${OTHER_ISSUE_ID})\ntype: potential_vulnerability, severity: high, status: potential\n` +
+          `target: ${TARGET_URL}\nvalue: /uploads/\ndescription: An uploaded .html file is served from /uploads/ as text/html, so script in it runs.\nevidence (0):`,
+      ),
+      call("http_request", [`${TARGET_URL}/uploads/test.html`]),
+      toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><body><script>alert(document.domain)</script></body></html>\n"),
+    ],
+    missionFindings: [
+      { id: LISTING_ID, title: "Directory listing enabled on /uploads/", severity: "info" },
+      { id: OTHER_ISSUE_ID, title: "Uploaded HTML runs script in /uploads/", severity: "high" },
     ],
     hasFindings: true,
     hasTechnologies: false,
@@ -319,6 +380,43 @@ export interface ComplianceOptions {
   signal?: AbortSignal;
 }
 
+/** The tool message a real task would answer this reply with before asking again, if it would. */
+function sendBackFor(scenario: ComplianceScenario, reply: string, classified: ReplyClassification): string | undefined {
+  if (classified.tools.length === 0) {
+    const note = recordingCorrectionNote(scenario.agentId, scenario.messages, reply);
+    return note === undefined ? undefined : JSON.stringify({ error: note });
+  }
+  const verdict = parseToolRequests(reply).find((r) => r.tool === "validate_finding");
+  let refusal = verdict ? validateFindingArgsError(verdict.arguments) : undefined;
+  if (verdict && refusal === undefined) {
+    // The orchestrator's duplicate check, against the scenario's mission instead of the finding store.
+    try {
+      const v = JSON.parse(verdict.arguments[0] ?? "") as {
+        findingId?: unknown;
+        verdict?: unknown;
+        duplicateOf?: unknown;
+        notes?: unknown;
+        severity?: unknown;
+      };
+      if (v.verdict === "duplicate") {
+        const given = typeof v.duplicateOf === "string" ? v.duplicateOf : undefined;
+        const findingId = typeof v.findingId === "string" ? v.findingId : "";
+        const known = new Map((scenario.missionFindings ?? []).map((f) => [f.id, f]));
+        const resolved = resolveDuplicateOf(findingId, given, typeof v.notes === "string" ? v.notes : "", (id) => known.has(id) && id !== findingId);
+        const self = known.get(findingId);
+        if (resolved === undefined) refusal = duplicateRefusal(given);
+        else if (self) {
+          const severity = typeof v.severity === "string" ? (v.severity as FindingSeverity) : self.severity;
+          refusal = duplicateSeverityRefusal(severity, known.get(resolved)!);
+        }
+      }
+    } catch {
+      // validateFindingArgsError already refuses arguments that aren't JSON.
+    }
+  }
+  return refusal === undefined ? undefined : JSON.stringify({ tool: "validate_finding", status: "failed", success: false, message: refusal });
+}
+
 export async function runCompliance(options: ComplianceOptions): Promise<ComplianceSample[]> {
   const scenarios = options.scenarioIds ? SCENARIOS.filter((s) => options.scenarioIds!.includes(s.id)) : SCENARIOS;
   const results: ComplianceSample[] = [];
@@ -351,13 +449,9 @@ export async function runCompliance(options: ComplianceOptions): Promise<Complia
         try {
           reply = await ask(scenario.messages);
           const classified = classifyReply(reply, offered, scenario.expected);
-          const note = classified.tools.length === 0 ? recordingCorrectionNote(scenario.agentId, scenario.messages, reply) : undefined;
-          if (note !== undefined) {
-            const correctedReply = await ask([
-              ...scenario.messages,
-              { role: "assistant", content: reply },
-              { role: "tool", content: JSON.stringify({ error: note }) },
-            ]);
+          const sendBack = sendBackFor(scenario, reply, classified);
+          if (sendBack !== undefined) {
+            const correctedReply = await ask([...scenario.messages, { role: "assistant", content: reply }, { role: "tool", content: sendBack }]);
             correction = { afterCorrection: classifyReply(correctedReply, offered, scenario.expected).outcome, correctedReply };
           }
         } catch (err) {

@@ -80,6 +80,21 @@ describe("findings routes: backedByRun", () => {
     expect("backedByRun" in claimed).toBe(false);
   });
 
+  it("lists the other findings at the same place on the target", async () => {
+    const ffuf = finding("ffuf", { type: "interesting_file", target: "http://h:8080", value: ".env" });
+    const agent = finding("agent", { type: "potential_vulnerability", target: "http://h:8080", value: "/.env", status: "potential" });
+    const port = finding("port");
+    vi.mocked(listFindings).mockReturnValue([ffuf, agent, port]);
+
+    const res = await server.request("GET", `/api/missions/${M1}/findings`);
+
+    expect(res.body.findings.map((f: { id: string; sameLocationAs: string[] }) => [f.id, f.sameLocationAs])).toEqual([
+      ["ffuf", ["agent"]],
+      ["agent", ["ffuf"]],
+      ["port", []],
+    ]);
+  });
+
   it("adds it to a patched finding too", async () => {
     vi.mocked(updateFinding).mockResolvedValue(finding("f1"));
 

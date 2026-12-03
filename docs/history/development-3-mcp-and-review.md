@@ -1121,3 +1121,62 @@ Tests:
 - `FindingDetails.test.tsx`: 2.
 
 Backend 760, frontend 276.
+
+## Findings at the same place, and duplicates the validator can actually mark (2026-12-04)
+
+The duplicate-of-nothing fix left the other half open. Given the same `.env` reported twice, with both
+in a `query_findings` list, a qwen2.5-coder:7b validator confirmed the repeat 5 of 5 times. The live
+MCP mission shows why ingest never joins such pairs: the same resource arrives under different types.
+- `interesting_file ".env"` from ffuf vs `potential_vulnerability "/.env"` from the Web Analyzer.
+- `directory "login.html"`, `endpoint "http://…/login.html"` and "Potential login page exposure".
+- Two httpx `endpoint` records for the root, one with ` [200] [MCP test target]` stuck to its value.
+
+What changed:
+- New `services/findingLocation.ts`. `findingLocation` normalizes target and value into one place, for
+  types that name a path. `sameLocationFindings` lists the others at that place, leaving out findings
+  settled as false positive or duplicate. Against the live mission it groups exactly the pairs above.
+  It also groups recon facts at a path (`admin (301)` with its httpx endpoint), which is harmless:
+  only validator orders act on the list.
+- The same place isn't the same issue, so nothing is merged automatically:
+  - `factoryDirector.ts#validatorObjective` names the confirmed or reported findings at the same
+    place, and says to record `"duplicate"` with that id if it's the same issue, or judge it on its
+    own if not.
+  - `routes/findings.ts#withViewFields` (was `withBacking`) adds `sameLocationAs` to every finding.
+  - `FindingDetails` lists them: "Same place on the target as … Compare them before reporting both".
+- `orchestrator.ts`:
+  - `resolveDuplicateOf`: with `duplicateOf` missing, the one other mission finding id named in the
+    notes is used. Two named ids are refused rather than guessed between.
+  - `duplicateSeverityRefusal`: a duplicate of a finding rated lower than this one, by the verdict's
+    own severity if given, is refused.
+  - The refusal for a missing id now says where the id goes. The old wording ("if no other finding is
+    the same issue, it isn't a duplicate") made the 7b switch to an invented `false_positive` ("the
+    evidence does not confirm…") in 10 of 10 replies.
+- Harness:
+  - A refused `validate_finding` call is answered with the orchestrator's refusal before the next
+    reply (`sendBackFor`, with `missionFindings` per scenario).
+  - New scenario `validator-same-place`: a high "uploaded HTML runs script in /uploads/" at the place
+    of a confirmed info directory listing.
+
+Measured, qwen2.5-coder:7b, 5 samples per run:
+
+| Scenario | Result |
+|---|---|
+| `validator-duplicate`, hint only | 5/5 called it a duplicate, with the id in the notes rather than `duplicateOf`. |
+| The same, after that refusal (old wording) | 10/10 `false_positive`, with invented reasoning. |
+| The same, with ids taken from notes | 20/20 marked correctly, over four runs. |
+| `validator-same-place`, before the severity check | 3/10 called it a duplicate of the listing. |
+| `validator-same-place`, with the severity check | 2/10 still asked for "duplicate" after one note. That request is refused too, so no wrong duplicate is recorded. |
+| `validator-verdict` (lone finding) | Still 10/10 `confirmed`, no invented duplicates. |
+
+Left in TODO.md: the one-click report still takes both findings of an unsettled pair.
+
+Tests:
+- New `findingLocation.test.ts`: 4.
+- `orchestrator.test.ts`: 3, covering an id from the notes, two ids in the notes, and the lower-rated
+  original.
+- `factoryDirector.test.ts`: 3.
+- `findings.routes.test.ts`: 1.
+- `toolCallCompliance.test.ts`: 2.
+- `FindingDetails.test.tsx`: 2.
+
+Backend 773, frontend 278.

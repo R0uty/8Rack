@@ -126,9 +126,22 @@ in control of what runs and against what.
   those changes what the agent should do next.
 - **Things that look like calls but aren't:** result-shaped JSON is never treated as a request. A reply
   that only *claims* a result gets a correction instead of becoming the final answer.
-- **A duplicate verdict names what it repeats.** `validate_finding` with `"duplicate"` needs
-  `duplicateOf`: the id of another finding in the same mission. Without it, or with an id that isn't
-  one, the verdict is refused and the finding is left alone. The id is stored as `Finding.duplicateOf`,
+- **Findings at the same place** (`findingLocation.ts`). The same resource arrives under different
+  types, which the exact ingest dedupe can't join: ffuf's `interesting_file ".env"`, an agent's
+  `potential_vulnerability "/.env"`, httpx's `endpoint` URL. `findingLocation` normalizes target and
+  value into one place: scheme and trailing slash dropped, bare names joined to the target for
+  directory and file types. It only does this for types that name a path. The same place is not the
+  same issue, so nothing is merged automatically:
+  - The director names confirmed or reported findings at the same place in a validator order's
+    objective (`validatorObjective`), with how to record a duplicate.
+  - The API adds `sameLocationAs` to every finding (worked out per response, never stored), and the
+    details drawer lists them for a human to compare.
+- **A duplicate verdict names what it repeats.** `validate_finding` with `"duplicate"` needs the id of
+  another finding in the same mission. The id comes from `duplicateOf`, or from the notes when they
+  name exactly one such finding (`resolveDuplicateOf`). Without one, the verdict is refused and the
+  finding is left alone. It is also refused when the earlier finding is rated below this one (by the
+  verdict's own severity, if it gives one) (`duplicateSeverityRefusal`): a higher-rated finding is at
+  least partly a different issue, and marking it a duplicate would hide it. The id is stored as `Finding.duplicateOf`,
   and the details drawer links to that finding. Any other verdict, or a human changing the status,
   clears it. A 7b validator had called an exposed `.env` "a duplicate of an existing confirmed finding"
   in 4 of 10 samples when there was no other finding.
@@ -410,8 +423,14 @@ in control of what runs and against what.
     (`factoryDirector.ts#reconObjective` and its siblings).
   - `web-record` adds a canned `.env` response.
   - `validator-verdict` adds a canned query and a reproduction.
-  - `validator-duplicate` gives the same `.env` reported twice, and expects `"duplicate"` with
-    `duplicateOf` set to the first one. Scenarios can check a call's arguments, not just its tool.
+  - `validator-duplicate` gives the same `.env` reported twice, and expects `"duplicate"` pointing at the
+    first one.
+  - `validator-same-place` gives a high issue at the place of a confirmed info listing, and expects any
+    verdict but `"duplicate"`.
+
+  Scenarios can check a call's arguments, not just its tool. A `validate_finding` call the orchestrator
+  would refuse is answered with the same refusal before the next reply (`missionFindings` stands in for
+  the finding store).
 
   Each sample gets the real tools preamble (`buildToolsPreamble`, with a fixed in-memory mission). The
   reply is classified as one of:

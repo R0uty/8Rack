@@ -8,6 +8,7 @@ import {
   updateFinding,
 } from "../services/findingsManager.js";
 import { isBackedByRun } from "../services/reportEvidence.js";
+import { sameLocationFindings } from "../services/findingLocation.js";
 import { listExecutions } from "../services/toolManager.js";
 import { FINDING_SEVERITIES, FINDING_STATUSES, FINDING_TYPES } from "../types/finding.js";
 import type { Finding, FindingCreateInput, FindingFilters, FindingPatchInput, FindingView } from "../types/finding.js";
@@ -28,17 +29,29 @@ function parseFiltersFromQuery(query: Record<string, unknown>): FindingFilters {
   return filters;
 }
 
-/** Adds `backedByRun` to every finding a route returns, so the UI can label the ones nothing ran for
- * and keep them out of a report it builds on its own. A copy: the stored finding never carries it. */
-function withBacking(findings: Finding[]): FindingView[] {
+/** Adds the fields worked out per response to every finding a route returns: `backedByRun`, so the UI
+ * can label the ones nothing ran for and keep them out of a report it builds on its own, and
+ * `sameLocationAs`, so a human sees possible duplicates side by side. A copy: the stored finding never
+ * carries either. */
+function withViewFields(findings: Finding[]): FindingView[] {
   const executionsByMission = new Map<string, ReturnType<typeof listExecutions>>();
+  const findingsByMission = new Map<string, Finding[]>();
   return findings.map((f) => {
     let executions = executionsByMission.get(f.missionId);
     if (!executions) {
       executions = listExecutions(f.missionId);
       executionsByMission.set(f.missionId, executions);
     }
-    return { ...f, backedByRun: isBackedByRun(f, executions) };
+    let missionFindings = findingsByMission.get(f.missionId);
+    if (!missionFindings) {
+      missionFindings = listFindings(f.missionId);
+      findingsByMission.set(f.missionId, missionFindings);
+    }
+    return {
+      ...f,
+      backedByRun: isBackedByRun(f, executions),
+      sameLocationAs: sameLocationFindings(f, missionFindings).map((other) => other.id),
+    };
   });
 }
 
@@ -118,7 +131,7 @@ function missionIdOf(req: { params: Record<string, string> }): string {
 }
 
 missionFindingsRouter.get("/", (req, res) => {
-  res.json({ findings: withBacking(listFindings(missionIdOf(req), parseFiltersFromQuery(req.query as Record<string, unknown>))) });
+  res.json({ findings: withViewFields(listFindings(missionIdOf(req), parseFiltersFromQuery(req.query as Record<string, unknown>))) });
 });
 
 missionFindingsRouter.get("/search", (req, res) => {
@@ -127,7 +140,7 @@ missionFindingsRouter.get("/search", (req, res) => {
     res.status(400).json({ error: "q query parameter is required", code: "INVALID_REQUEST" });
     return;
   }
-  res.json({ findings: withBacking(searchFindings(missionIdOf(req), q)) });
+  res.json({ findings: withViewFields(searchFindings(missionIdOf(req), q)) });
 });
 
 missionFindingsRouter.post("/", async (req, res, next) => {
@@ -141,7 +154,7 @@ missionFindingsRouter.post("/", async (req, res, next) => {
   }
   try {
     const finding = await createFinding(missionIdOf(req), body);
-    res.status(201).json({ finding: withBacking([finding])[0] });
+    res.status(201).json({ finding: withViewFields([finding])[0] });
   } catch (err) {
     next(err);
   }
@@ -162,7 +175,7 @@ findingsRouter.patch("/:id", async (req, res, next) => {
   }
   try {
     const finding = await updateFinding(req.params.id, body);
-    res.json({ finding: withBacking([finding])[0] });
+    res.json({ finding: withViewFields([finding])[0] });
   } catch (err) {
     next(err);
   }
@@ -183,7 +196,7 @@ findingsRouter.delete("/:id", async (req, res, next) => {
 findingsRouter.post("/:id/cve-lookup", async (req, res, next) => {
   try {
     const findings = await lookupCvesForFinding(req.params.id);
-    res.json({ findings: withBacking(findings) });
+    res.json({ findings: withViewFields(findings) });
   } catch (err) {
     next(err);
   }

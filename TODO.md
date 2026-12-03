@@ -25,12 +25,10 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       show the flags are common.
 - [ ] **Report remediation loses code blocks.** Sanitizing removes all of them, real config snippets
       included. Accepted for now: a lost snippet costs less than invented scan output.
-- [ ] **A 7b validator doesn't spot a real duplicate.** `npm run compliance -- --scenarios validator-duplicate`
-      (2026-12-03, qwen2.5-coder:7b): the same `.env` exposure was reported twice, `query_findings`
-      listed both, and the validator confirmed the second one 5 of 5 times instead of marking it a
-      duplicate of the first. This is the milder failure: both findings rest on a real run, and a human
-      sees the pair. A deterministic check could flag the pair instead: same target and value as a
-      confirmed finding.
+- [ ] **The one-click report can include both findings of a same-place pair.** The drawer says when
+      two findings are at the same place (`sameLocationAs`), but the dashboard's report takes every backed
+      confirmed finding. A pair the validator didn't settle as a duplicate is reported twice, unless a
+      human deselects one.
 
 ## Factory and data
 
