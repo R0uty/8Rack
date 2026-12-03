@@ -369,8 +369,8 @@ async function buildToolsPreamble(agentId: string, agent: AgentWithStatus | unde
     'Required: findingId, verdict (one of "confirmed", "false_positive", "duplicate"), notes (your ' +
     "reasoning - always required, even for a false_positive/duplicate verdict). Optional: severity " +
     `(one of ${VALID_SEVERITIES.join(", ")}) if your review changes it. Reproduce the finding with a real ` +
-    "tool before confirming it - a verdict given without running anything in this task is shown to the " +
-    "human as unverified. Does not require approval - it records data, it doesn't execute anything.";
+    "tool before confirming it - \"confirmed\" is refused until this task has a completed tool run, and " +
+    "any other verdict given without one is shown to the human as unverified. Does not require approval - it records data, it doesn't execute anything.";
 
   let mission: Mission | undefined;
   try {
@@ -856,6 +856,21 @@ async function runValidateFinding(task: OrchestratorTask, args: string[]): Promi
     const ranExecutionIds = [...new Set([...task.toolExecutionIds, ...(task.reusedExecutionIds ?? [])])].filter(
       (id) => getExecution(id)?.status === "completed",
     );
+    // A confirmation is what puts a finding in front of a program as real, so it has to rest on a run.
+    // Small local models confirmed from the finding's own text (a misidentified `ppp?` service, an
+    // "Outdated Python" as high); refuse that and say what to do instead. Refuting stays allowed
+    // without a run - it only keeps a claim out of the report.
+    if (parsed.input.verdict === "confirmed" && ranExecutionIds.length === 0) {
+      return JSON.stringify({
+        tool: VALIDATE_FINDING_TOOL,
+        status: "failed",
+        success: false,
+        message:
+          'Not recorded: "confirmed" needs a completed tool run in this task that reproduces the finding. ' +
+          "Request a tool that checks it first, then record your verdict from its output. If you can't " +
+          'reproduce it, record "false_positive" or "duplicate" with your reasoning instead.',
+      });
+    }
     const finding = await validateFinding(
       parsed.input.findingId,
       agentId,
