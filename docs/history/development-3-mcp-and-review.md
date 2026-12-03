@@ -971,3 +971,41 @@ Tests:
 - Frontend: dashboard 2, table 1, details 2, view 1.
 
 Backend 719, frontend 271.
+
+## Report prose is checked against the findings (2026-12-03)
+
+The fourth tool-output grounding fix. The report prompt already asked for conditional wording and no
+invented details, but nothing checked the reply. A live report had described made-up evidence as real
+right next to the label saying nothing backed it.
+
+- New `services/reportProseCheck.ts`. `checkProse(summary, narratives, findings, evidence)` returns
+  `ProseIssue[]`. It is deterministic, with no second model call. It splits the text into sentences
+  and checks four things:
+  - `unknown_reference`: a CVE id, IPv4 address, or URL on a target host that appears nowhere in the
+    findings' fields, metadata, evidence or recorded output. Links to other hosts (OWASP, vendor
+    advisories) are references and aren't checked.
+  - `overstated_status`: confirmed/verified/exploited wording on a finding whose status isn't
+    `confirmed`.
+  - `claimed_evidence`: "the scan showed…", "we observed…" on a finding with no recorded output.
+  - `severity_mismatch`: "critical vulnerability" and the like, above the finding's own severity.
+
+  Sentences with hedging words (if, would, may, not, needs, potential…) are skipped for the last
+  three, so the conditional wording the prompt asks for doesn't trip it. The summary covers every
+  finding, so only references are checked there.
+- `reportManager.ts` runs it on the split narratives. Flagged sentences stay where the model wrote
+  them. They are listed in a "## Prose Check" section after the Evidence Check, with where each one
+  is and why, and stored as `Report.proseIssues`: empty when clean, undefined on older reports.
+  Removing them was rejected: a human reviews every report anyway, and silently cutting sentences
+  could leave a narrative that reads wrong.
+- Frontend: `ReportsPanel` labels a flagged report "N unsupported statements". Opening it shows a
+  warning that points at the Prose Check section. `PROSE_ISSUE_KINDS` is mirrored and covered by
+  `backendMirror.test.ts`.
+- Limit: it's pattern-based, so a paraphrased overstatement gets through. Kept in TODO.md.
+
+Tests:
+- New `reportProseCheck.test.ts`: 11.
+- `reportManager.test.ts`: 2.
+- New `ReportsPanel.test.tsx`: 2.
+- Mirror: 1.
+
+Backend 732, frontend 274.

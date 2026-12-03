@@ -39,7 +39,23 @@ export interface Report {
    * lenient parsing rationale (local models don't always follow structure perfectly). */
   sections: ReportSection[];
   status: ReportStatus;
+  /** Statements the model wrote that the finding data doesn't support (services/reportProseCheck.ts).
+   * Empty when nothing was flagged; undefined on a report generated before the check existed. */
+  proseIssues?: ProseIssue[];
   createdAt: number;
+}
+
+export const PROSE_ISSUE_KINDS = ["unknown_reference", "overstated_status", "claimed_evidence", "severity_mismatch"] as const;
+export type ProseIssueKind = (typeof PROSE_ISSUE_KINDS)[number];
+
+export interface ProseIssue {
+  /** 1-based, matching the report's "## Finding <n>" sections. Undefined for the executive summary. */
+  findingNumber?: number;
+  kind: ProseIssueKind;
+  /** The flagged sentence, as the model wrote it. */
+  sentence: string;
+  /** Why it was flagged, in one line. */
+  detail: string;
 }
 
 export interface ReportCreateInput {

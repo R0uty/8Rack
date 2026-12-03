@@ -84,6 +84,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - A validator can't confirm without a run (2026-12-03)
 - Findings and verdicts written as text are sent back (2026-12-03)
 - Findings no run backs stay out of the one-click report (2026-12-03)
+- Report prose is checked against the findings (2026-12-03)
 
 ## Plans and lists
 

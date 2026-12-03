@@ -18,5 +18,17 @@ export interface Report {
   markdown: string;
   sections: ReportSection[];
   status: ReportStatus;
+  /** Statements the model wrote that the finding data doesn't support. Undefined on older reports. */
+  proseIssues?: ProseIssue[];
   createdAt: number;
+}
+
+export const PROSE_ISSUE_KINDS = ["unknown_reference", "overstated_status", "claimed_evidence", "severity_mismatch"] as const;
+export type ProseIssueKind = (typeof PROSE_ISSUE_KINDS)[number];
+
+export interface ProseIssue {
+  findingNumber?: number;
+  kind: ProseIssueKind;
+  sentence: string;
+  detail: string;
 }
