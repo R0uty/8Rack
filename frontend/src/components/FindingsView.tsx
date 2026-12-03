@@ -108,6 +108,8 @@ export function FindingsView({ mission, active = true }: { mission: Mission | nu
     );
   }, [findings, query, severity, status, type]);
 
+  const unbackedSelected = findings.filter((f) => selectedIds.has(f.id) && f.backedByRun === false).length;
+
   // Keeps the drawer's content in sync (e.g. after a status update) rather than pointing at a
   // stale object once `findings` refreshes.
   const openFinding = selectedFinding ? findings.find((f) => f.id === selectedFinding.id) ?? selectedFinding : null;
@@ -201,6 +203,13 @@ export function FindingsView({ mission, active = true }: { mission: Mission | nu
               Clear
             </Button>
           </div>
+          {unbackedSelected > 0 && (
+            <Notice tone="warning">
+              {unbackedSelected} of the selected findings {unbackedSelected === 1 ? "has" : "have"} no tool run behind{" "}
+              {unbackedSelected === 1 ? "it" : "them"}. A report includes {unbackedSelected === 1 ? "it" : "them"} marked
+              as not backed by recorded output.
+            </Notice>
+          )}
           {reportError && <Notice>{reportError}</Notice>}
           {generating && streamingText && (
             <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-surface-2 p-3">

@@ -941,3 +941,33 @@ with nothing recorded.
 Tests: 6 in `orchestrator.test.ts`. They cover a corrected finding getting recorded, a nested wrapper,
 the cap, plain prose left alone, a validator asked for its verdict, and a refused validator not asked
 again. Backend 713. Not run live yet.
+
+## Findings no run backs stay out of the one-click report (2026-12-03)
+
+The third tool-output grounding fix. The Web Analyzer's "Potential …" findings in the MCP mission
+were recorded with `create_finding`, and nothing 8Rack ran backed them. Once confirmed, any such
+finding went into the dashboard's "Generate report now" like a scanned one.
+
+- `reportEvidence.ts#isBackedByRun` is true when the finding has `executionIds`, non-empty
+  `validationExecutionIds`, or evidence that `collectEvidence` finds in recorded output.
+  `routes/findings.ts#withBacking` adds it as `backedByRun` to every finding a route returns: list,
+  search, create, patch and CVE lookup. It is never stored.
+- UI:
+  - the Findings table labels unbacked findings "No run", and the detail drawer says why;
+  - selecting one for a report shows a warning;
+  - the dashboard's one-click report takes only backed confirmed findings, and its text says how many
+    it left out and where to pick them. The button is hidden when none are backed.
+- Select-all still selects everything, since bulk status changes (marking invented findings
+  `false_positive`) need it. A finding a human picks still goes in, and the report's evidence section
+  already marks it as having no recorded output.
+- Checked on the 2026-11-23 MCP mission: of 17 findings, exactly the 4 Web Analyzer "Potential …"
+  ones come back `backedByRun: false`, show "No run", and trigger the selection warning. No console
+  errors.
+
+Tests:
+- `reportEvidence.test.ts`: 4.
+- New `routes/findings.routes.test.ts`: 2. They cover the flag on list and patch, and that it isn't
+  stored.
+- Frontend: dashboard 2, table 1, details 2, view 1.
+
+Backend 719, frontend 271.

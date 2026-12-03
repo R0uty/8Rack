@@ -141,13 +141,17 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
 
   const activeWorkOrders = workOrders.filter((w) => w.status === "running" || w.status === "waiting_approval" || w.status === "queued").length;
   const potentialFindings = findings.filter((f) => f.status === "potential" || f.status === "investigating").length;
-  const reportableIds = findings.filter((f) => f.status === "confirmed").map((f) => f.id);
+  const confirmed = findings.filter((f) => f.status === "confirmed");
+  // The one-click report takes only what a recorded run backs. A confirmed finding with no run behind it
+  // goes into a report only when a human selects it on the Findings page.
+  const reportableIds = confirmed.filter((f) => f.backedByRun !== false).map((f) => f.id);
+  const unbackedConfirmed = confirmed.length - reportableIds.length;
   const nextLine = describePreview(preview, agents);
 
   // The Director settles a fully-worked mission at `reporting` and then stops (report generation
   // stays an explicit human act) - so a mission sitting at reporting with confirmed findings but no
   // report yet is the moment to nudge.
-  const showReportNudge = mission.status === "reporting" && reportableIds.length > 0 && reports.length === 0;
+  const showReportNudge = mission.status === "reporting" && confirmed.length > 0 && reports.length === 0;
 
   const handleGenerateReport = async () => {
     if (reportableIds.length === 0 || generating) return;
@@ -216,11 +220,18 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
       {showReportNudge && (
         <GlassPanel padding="md" className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs text-muted">
-            Ready for a report from {reportableIds.length} confirmed finding{reportableIds.length === 1 ? "" : "s"}.
+            {reportableIds.length > 0 &&
+              `Ready for a report from ${reportableIds.length} confirmed finding${reportableIds.length === 1 ? "" : "s"}.`}
+            {unbackedConfirmed > 0 &&
+              ` ${unbackedConfirmed} confirmed finding${unbackedConfirmed === 1 ? " has" : "s have"} no tool run behind ` +
+                `${unbackedConfirmed === 1 ? "it and is" : "them and are"} left out. Select ${unbackedConfirmed === 1 ? "it" : "them"} ` +
+                `on the Findings page to include ${unbackedConfirmed === 1 ? "it" : "them"}.`}
           </span>
-          <Button variant="primary" size="sm" icon={FileText} onClick={handleGenerateReport} disabled={generating}>
-            {generating ? "Generating…" : "Generate report now"}
-          </Button>
+          {reportableIds.length > 0 && (
+            <Button variant="primary" size="sm" icon={FileText} onClick={handleGenerateReport} disabled={generating}>
+              {generating ? "Generating…" : "Generate report now"}
+            </Button>
+          )}
         </GlassPanel>
       )}
 
@@ -230,7 +241,7 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
         <StatTile label="Active work orders" value={activeWorkOrders} onClick={() => onOpenView?.("workorders")} />
         <StatTile label="Assets" value={assets.length} onClick={() => onOpenView?.("assets")} />
         <StatTile label="Findings to review" value={potentialFindings} onClick={() => onOpenView?.("findings")} />
-        <StatTile label="Confirmed findings" value={reportableIds.length} onClick={() => onOpenView?.("findings")} />
+        <StatTile label="Confirmed findings" value={confirmed.length} onClick={() => onOpenView?.("findings")} />
       </div>
 
       <section>

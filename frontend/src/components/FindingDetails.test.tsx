@@ -57,6 +57,16 @@ function setup(overrides: Partial<React.ComponentProps<typeof FindingDetails>> =
 }
 
 describe("FindingDetails", () => {
+  it("says when no recorded run backs the finding", () => {
+    setup({ finding: fixtureFinding({ backedByRun: false }) });
+    expect(screen.getByText(/nothing 8Rack ran backs this finding/)).toBeInTheDocument();
+  });
+
+  it("says nothing about runs for a backed finding", () => {
+    setup({ finding: fixtureFinding({ backedByRun: true }) });
+    expect(screen.queryByText(/nothing 8Rack ran backs this finding/)).not.toBeInTheDocument();
+  });
+
   it("flags an agent verdict given without running any tool as unverified", () => {
     setup({
       finding: fixtureFinding({ status: "confirmed", validatedBy: "vulnerability-validator", validationExecutionIds: [] }),

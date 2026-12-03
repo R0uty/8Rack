@@ -265,6 +265,12 @@ in control of what runs and against what.
   executions. Evidence counts as recorded if it is linked to a real execution, or if its text (12+
   characters, terminal codes stripped) appears in a run's output. Anything else goes under "Unverified
   statements", and an "Evidence Check" section counts the findings with no recorded output.
+- **Findings no run backs stay out of the one-click report.** Every finding the API returns carries
+  `backedByRun` (`reportEvidence.ts#isBackedByRun`, added per response in `routes/findings.ts`, never
+  stored). It's true when a run produced or re-observed the finding, a validator's verdict rests on a
+  run, or its evidence is found in recorded output. The UI labels the rest "No run". The dashboard's
+  "Generate report now" takes only backed confirmed findings and says how many it left out. A human can
+  still select one on the Findings page, which warns that the report will mark it as unbacked.
 - The prompt states each finding's status and asks for conditional wording when it isn't confirmed.
   Nothing checks the prose.
 - Status is `draft / ai_generated / human_review / ready / submitted`, with any-to-any moves through

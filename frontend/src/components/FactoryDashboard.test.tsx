@@ -141,6 +141,57 @@ describe("FactoryDashboard", () => {
     await waitFor(() => expect(generate).toHaveBeenCalledWith("Mission A Report", ["f1"]));
   });
 
+  it("leaves confirmed findings no run backs out of the one-click report, and says so", async () => {
+    const reportingMission: Mission = { ...mission, status: "reporting" };
+    setupHooks();
+    mockUseFindings.mockReturnValue({
+      findings: [
+        { id: "f1", status: "confirmed", severity: "high", backedByRun: true },
+        { id: "f2", status: "confirmed", severity: "high", backedByRun: false },
+      ] as never,
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+    });
+    const generate = vi.fn().mockResolvedValue({ id: "r1" });
+    mockUseReports.mockReturnValue({
+      reports: [],
+      loading: false,
+      generating: false,
+      streamingText: "",
+      error: null,
+      refresh: vi.fn(),
+      generate,
+      remove: vi.fn(),
+      setStatus: vi.fn(),
+    });
+    render(<FactoryDashboard agents={[]} mission={reportingMission} />);
+
+    expect(screen.getByText(/1 confirmed finding has no tool run behind it and is left out/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Generate report now" }));
+    await waitFor(() => expect(generate).toHaveBeenCalledWith("Mission A Report", ["f1"]));
+  });
+
+  it("offers no one-click report when no confirmed finding has a run behind it", () => {
+    setupHooks();
+    mockUseFindings.mockReturnValue({
+      findings: [{ id: "f2", status: "confirmed", severity: "high", backedByRun: false }] as never,
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+    });
+    render(<FactoryDashboard agents={[]} mission={{ ...mission, status: "reporting" }} />);
+
+    expect(screen.getByText(/left out/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate report now" })).not.toBeInTheDocument();
+  });
+
   it("does not offer report generation on missions with existing reports", async () => {
     const reportingMission: Mission = { ...mission, status: "reporting" };
     setupHooks();

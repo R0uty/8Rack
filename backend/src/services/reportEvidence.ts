@@ -63,6 +63,16 @@ export function collectEvidence(finding: Finding, executions: ExecutionRecord[])
   return { recorded: [...recorded.values()], claims: [...claims], commands: [...commands] };
 }
 
+/**
+ * Whether anything 8Rack actually ran backs this finding: a run that produced or re-observed it, a run
+ * a validator's verdict rests on, or evidence found in recorded tool output. False for a finding that
+ * exists only because an agent or a person said so. Reports leave those out unless a human picks them.
+ */
+export function isBackedByRun(finding: Finding, executions: ExecutionRecord[]): boolean {
+  if (finding.executionIds.length > 0 || (finding.validationExecutionIds?.length ?? 0) > 0) return true;
+  return collectEvidence(finding, executions).recorded.length > 0;
+}
+
 function truncate(text: string): string {
   return text.length > MAX_EVIDENCE_CHARS ? `${text.slice(0, MAX_EVIDENCE_CHARS)}\n...[truncated]` : text;
 }
