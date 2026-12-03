@@ -235,9 +235,11 @@ in control of what runs and against what.
   against parser ones, so duplicates under different names happen (`TODO.md`).
 - **Validation:** a verdict (`confirmed` / `false_positive` / `duplicate`) stores
   `validationExecutionIds`: the completed real runs in that task, plus any earlier run reused for it.
-  Empty means the agent judged without
-  running anything, and the finding shows "Unverified". A human status change clears the agent's
-  verdict.
+  An agent's `confirmed` is refused while that list is empty (`orchestrator.ts#runValidateFinding`):
+  small models confirmed from a finding's own text, and a confirmation is what puts a finding in a
+  report as real. The refusal tells the agent to run a check first or refute the finding instead.
+  `false_positive` and `duplicate` are still accepted without a run, and show "Unverified". A human
+  status change clears the agent's verdict, and isn't gated.
 - **Evidence** stays an array on the finding (each item with its own id and optional
   `executionId`/`agentId`), not a separate store; it's never listed on its own. Binary evidence
   (screenshots) isn't supported.

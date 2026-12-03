@@ -896,3 +896,24 @@ From the first MCP mission: told a wordlist was missing, an agent guessed
 
 Tests: 2 in `orchestrator.test.ts`. They cover the note appearing once with MCP tools offered, and not
 at all when none is. Backend 704. Not run live yet.
+
+## A validator can't confirm without a run (2026-12-03)
+
+The first of the tool-output grounding fixes, which aim to keep small local models from presenting
+claims as real. Earlier runs confirmed a misidentified `ppp?` service and an "Outdated Python" as high
+with nothing run. Since 2026-11-21 such a verdict was only labelled "Unverified".
+
+- `runValidateFinding` refuses `confirmed` when the task has no completed run, counting both its own
+  runs and any earlier run reused for it. It returns a failed tool result telling the agent to request
+  a check first, or to record `false_positive`/`duplicate` if it can't reproduce the finding. The
+  finding is left unchanged.
+- Refuting verdicts are still accepted without a run, since they only keep a claim out of the report.
+  A validator that gives up and ends in prose leaves the finding `potential`, and the Director seeds
+  another order for it, as before.
+- The validator's system prompt (`backend/data/agents/vulnerability-validator.json`) now tells it to
+  check with a tool and judge from that output. Before, it said to reproduce "from the evidence given".
+
+Tests in `orchestrator.test.ts`: 3 new. They cover `confirmed` refused with no run and the finding
+unchanged, a rejected run not counting, and `false_positive` accepted without a run. Three existing
+tests that confirmed with no run now either use a recorded run or refute. Backend 707. Not run live
+yet.

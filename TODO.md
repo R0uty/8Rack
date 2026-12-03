@@ -23,10 +23,6 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       an invented XSS. It ended with a question to the user. The order was correctly marked "no tool
       used". Options: a format-correction retry when a reply has finding-shaped JSON but no tool
       call, and/or a stricter Web Analyzer prompt.
-- [ ] **The validator can confirm without evidence.** A verdict now records which real runs it rests
-      on, and the UI labels one with none as "Unverified". But `confirmed` is still accepted without a
-      run. Earlier runs confirmed a misidentified `ppp?` service and "Outdated Python" as high.
-      Consider requiring a completed execution in the task before accepting `confirmed`.
 - [ ] **Report prose can overstate a finding.** The prompt gives each finding's status and asks for
       conditional wording, but nothing checks the output. The model has described made-up evidence as
       real right next to the label saying nothing backs it.

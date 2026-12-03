@@ -998,11 +998,22 @@ describe("validate_finding tool", () => {
     });
   }
 
+  /** A completed nmap run already in the mission. The validator's identical request is answered from it,
+   * so the task has a run to rest a "confirmed" on. Returns that request. */
+  function givenRecordedRun(missionId: string): string {
+    const run = fixtureExecution({ missionId, toolId: "nmap", arguments: ["127.0.0.1"], finishedAt: Date.now() - 60_000 });
+    mockListExecutions.mockReturnValue([run]);
+    mockGetExecution.mockImplementation((id) => (id === run.id ? run : undefined));
+    return JSON.stringify({ tool: "nmap", arguments: ["127.0.0.1"] });
+  }
+
+  afterEach(() => mockListExecutions.mockReturnValue([]));
+
   it("finishes the task when a local model repeats a verdict it already recorded", async () => {
     const missionId = "proj-validate-repeat";
     const finding = await fixtureFindingFor(missionId);
     const call = `{"tool": "validate_finding", "arguments": [${JSON.stringify(
-      JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes: "seen" }),
+      JSON.stringify({ findingId: finding.id, verdict: "false_positive", notes: "not reflected" }),
     )}]}`;
     mockStreamAgentChat.mockImplementation(repliesGenerator([call, call, call, "never reached"]));
     const evidenceBefore = finding.evidence.length;
@@ -1011,7 +1022,7 @@ describe("validate_finding tool", () => {
 
     expect(task.status).toBe("completed");
     expect(task.toolCallCount).toBe(1);
-    expect(task.finalResponse).toContain("confirmed");
+    expect(task.finalResponse).toContain("false_positive");
     expect(finding.evidence.length).toBe(evidenceBefore + 1);
   });
 
@@ -1019,7 +1030,7 @@ describe("validate_finding tool", () => {
     const missionId = "proj-validate-different";
     const finding = await fixtureFindingFor(missionId);
     const verdict = (notes: string) =>
-      `{"tool": "validate_finding", "arguments": [${JSON.stringify(JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes }))}]}`;
+      `{"tool": "validate_finding", "arguments": [${JSON.stringify(JSON.stringify({ findingId: finding.id, verdict: "false_positive", notes }))}]}`;
     mockStreamAgentChat.mockImplementation(repliesGenerator([verdict("first"), verdict("second"), "Done."]));
 
     const task = await createTask(VALIDATOR, "objective", missionId);
@@ -1064,14 +1075,15 @@ describe("validate_finding tool", () => {
       severity: "high",
       notes: "Reproduced against /search?q=<script>...; reflected unescaped in response body.",
     });
+    const run = givenRecordedRun(missionId);
     mockStreamAgentChat.mockImplementation(
-      repliesGenerator([`{"tool": "validate_finding", "arguments": [${JSON.stringify(payload)}]}`, "Validated."]),
+      repliesGenerator([run, `{"tool": "validate_finding", "arguments": [${JSON.stringify(payload)}]}`, "Validated."]),
     );
 
     const task = await createTask("vulnerability-validator", "validate this finding", missionId);
 
     expect(task.status).toBe("completed");
-    const toolMessage = task.messages.find((m) => m.role === "tool");
+    const toolMessage = task.messages.filter((m) => m.role === "tool").at(-1);
     const parsed = JSON.parse(toolMessage!.content);
     expect(parsed).toMatchObject({ tool: "validate_finding", success: true });
 
@@ -1087,6 +1099,60 @@ describe("validate_finding tool", () => {
         agentId: "vulnerability-validator",
       }),
     );
+  });
+
+  it("refuses \"confirmed\" when the task has no completed run, and leaves the finding as it was", async () => {
+    const missionId = "proj-validate-no-run";
+    const finding = await fixtureFindingFor(missionId);
+    const payload = JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes: "Looks real from the description." });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "validate_finding", "arguments": [${JSON.stringify(payload)}]}`, "Couldn't check it."]),
+    );
+
+    const task = await createTask(VALIDATOR, "objective", missionId);
+
+    const parsed = JSON.parse(task.messages.find((m) => m.role === "tool")!.content);
+    expect(parsed.success).toBe(false);
+    expect(parsed.message).toContain("needs a completed tool run");
+    const [unchanged] = getMissionFindings(missionId);
+    expect(unchanged.status).toBe("potential");
+    expect(unchanged.validatedBy).toBeUndefined();
+  });
+
+  it("doesn't count a run that didn't complete", async () => {
+    const missionId = "proj-validate-rejected-run";
+    const finding = await fixtureFindingFor(missionId);
+    const rejected = fixtureExecution({ missionId, toolId: "nmap", status: "rejected" });
+    mockRequestExecution.mockResolvedValue(rejected);
+    mockGetExecution.mockImplementation((id) => (id === rejected.id ? rejected : undefined));
+    const payload = JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes: "n" });
+
+    const task = await createTask(VALIDATOR, "objective", missionId);
+    task.toolExecutionIds.push(rejected.id);
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "validate_finding", "arguments": [${JSON.stringify(payload)}]}`, "ok"]),
+    );
+    const continued = await continueTask(task.id, "record your verdict");
+
+    const verdictResult = JSON.parse(continued.messages.filter((m) => m.role === "tool").at(-1)!.content);
+    expect(verdictResult.message).toContain("needs a completed tool run");
+    const [unchanged] = getMissionFindings(missionId);
+    expect(unchanged.status).toBe("potential");
+  });
+
+  it("still accepts a refuting verdict without a run", async () => {
+    const missionId = "proj-validate-refute";
+    const finding = await fixtureFindingFor(missionId);
+    const payload = JSON.stringify({ findingId: finding.id, verdict: "false_positive", notes: "Description doesn't hold up." });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "validate_finding", "arguments": [${JSON.stringify(payload)}]}`, "Done."]),
+    );
+
+    await createTask(VALIDATOR, "objective", missionId);
+
+    const [updated] = getMissionFindings(missionId);
+    expect(updated.status).toBe("false_positive");
+    expect(updated.validationExecutionIds).toEqual([]);
   });
 
   it("rejects a findingId that belongs to a different mission", async () => {
