@@ -1213,6 +1213,99 @@ describe("validate_finding tool", () => {
   });
 });
 
+describe("a finding or verdict written as text instead of recorded", () => {
+  const writtenFinding = {
+    type: "potential_vulnerability",
+    severity: "high",
+    title: "Reflected XSS in search",
+    description: "q is reflected.",
+    target: "example.com",
+    value: "/search?q",
+  } as const;
+  const asMarkdown = (value: unknown) => "Here's what I found:\n```json\n" + JSON.stringify(value, null, 2) + "\n```";
+  const lastToolMessage = (task: { messages: { role: string; content: string }[] }) =>
+    task.messages.filter((m) => m.role === "tool").at(-1)?.content ?? "";
+
+  it("sends the reply back once, and records the finding the model then calls the tool for", async () => {
+    const missionId = "proj-written-finding";
+    const call = `{"tool": "create_finding", "arguments": [${JSON.stringify(JSON.stringify(writtenFinding))}]}`;
+    mockStreamAgentChat.mockImplementation(repliesGenerator([asMarkdown(writtenFinding), call, "Recorded."]));
+
+    const task = await createTask("test-agent", "objective", missionId);
+
+    expect(task.status).toBe("completed");
+    expect(task.finalResponse).toBe("Recorded.");
+    expect(task.recordingCorrections).toBe(1);
+    const correction = task.messages.find((m) => m.role === "tool")!.content;
+    expect(correction).toContain("Nothing was recorded");
+    expect(correction).toContain("Drop any finding no tool output supports");
+    expect(getMissionFindings(missionId).map((f) => f.title)).toEqual(["Reflected XSS in search"]);
+  });
+
+  it("recognizes findings nested in a wrapper object", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator([asMarkdown({ findings: [writtenFinding] }), "Nothing to record."]));
+
+    const task = await createTask("test-agent", "objective", "proj-written-nested");
+
+    expect(task.recordingCorrections).toBe(1);
+    expect(task.finalResponse).toBe("Nothing to record.");
+    expect(task.toolCallCount).toBe(0);
+  });
+
+  it("stops sending it back after MAX_RECORDING_CORRECTIONS and lets the task end", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator([asMarkdown(writtenFinding)]));
+
+    const task = await createTask("test-agent", "objective", "proj-written-cap");
+
+    expect(task.status).toBe("completed");
+    expect(task.recordingCorrections).toBe(2);
+    expect(task.finalResponse).toContain("Reflected XSS in search");
+  });
+
+  it("leaves a plain-text answer and a tool request alone", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['Port 80 is open ({"port": 80}).']));
+
+    const task = await createTask("test-agent", "objective", "proj-written-plain");
+
+    expect(task.recordingCorrections).toBeUndefined();
+    expect(task.finalResponse).toContain("Port 80 is open");
+  });
+
+  it("asks a validator that ended in prose for its verdict", async () => {
+    const missionId = "proj-validator-prose";
+    const finding = await createFinding(missionId, { ...writtenFinding });
+    const verdict = JSON.stringify({ findingId: finding.id, verdict: "false_positive", notes: "Not reflected." });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([
+        "I checked it and it doesn't look real.",
+        `{"tool": "validate_finding", "arguments": [${JSON.stringify(verdict)}]}`,
+        "Done.",
+      ]),
+    );
+
+    const task = await createTask(VALIDATOR, "validate", missionId);
+
+    expect(task.recordingCorrections).toBe(1);
+    expect(task.messages.find((m) => m.role === "tool")!.content).toContain("No verdict was recorded");
+    expect(getMissionFindings(missionId)[0].status).toBe("false_positive");
+    expect(lastToolMessage(task)).toContain("false_positive");
+  });
+
+  it("doesn't ask again once the validator has called validate_finding, even if it was refused", async () => {
+    const missionId = "proj-validator-refused";
+    const finding = await createFinding(missionId, { ...writtenFinding });
+    const verdict = JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes: "Looks real." });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "validate_finding", "arguments": [${JSON.stringify(verdict)}]}`, "I couldn't run anything."]),
+    );
+
+    const task = await createTask(VALIDATOR, "validate", missionId);
+
+    expect(task.recordingCorrections).toBeUndefined();
+    expect(task.finalResponse).toBe("I couldn't run anything.");
+  });
+});
+
 describe("resumeTask", () => {
   it("throws TaskNotFoundError for an unknown id", async () => {
     await expect(resumeTask("nope")).rejects.toThrow(TaskNotFoundError);

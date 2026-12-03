@@ -126,6 +126,16 @@ in control of what runs and against what.
   those changes what the agent should do next.
 - **Things that look like calls but aren't:** result-shaped JSON is never treated as a request. A reply
   that only *claims* a result gets a correction instead of becoming the final answer.
+- **Findings and verdicts written instead of recorded** (`recordingCorrection`): a reply that would
+  end the task but holds a finding-shaped JSON object (`severity` plus `title` or `type`, also one level
+  inside a wrapper such as `{"findings": [...]}`) and no tool call is sent back once. The note says
+  nothing was recorded, how to call `create_finding`, and to drop any finding no tool output in the
+  task supports. A validator that ends without ever having called `validate_finding` gets the same
+  kind of note asking for its verdict. One whose call was refused doesn't, since it was already told
+  why. At most `MAX_RECORDING_CORRECTIONS` (2) per task (`task.recordingCorrections`), and they don't
+  count as tool calls, so an order that still records nothing keeps its "no tool used" mark. Small
+  models wrote findings as markdown JSON (one was an invented XSS), and validators reasoned to a
+  verdict and stopped in prose.
 - **Task states:** `running`, `waiting_confirmation`, `waiting_guidance` (a failed or refused request
   that needs a human note), then `completed` / `failed` / `cancelled` / `max_executions_reached` /
   `max_time_reached`.

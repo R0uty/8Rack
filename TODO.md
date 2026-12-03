@@ -10,19 +10,14 @@ design change in `DEVELOPMENT.md` if there is one.
 These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, the 2026-11-21 run at
 16k context included.
 
-- [ ] **A validator can do the work and still skip the verdict.** Seen 2026-11-21: one ran its check,
-      reasoned the port was open, and ended in prose without calling `validate_finding`. The finding
-      stayed `potential` and the Director seeded a second order for it. That one got the reused run
-      and recorded the verdict, but it cost a whole agent run. Same root cause as "Agents write findings as text" below.
 - [ ] **Repeated `http_request` still asks every time.** The Web Analyzer asked again for a URL it had
       already fetched in the same order. `http_request` is deliberately not reused, because a web
       response can change between requests. A per-task "you already fetched this" note, like the one for
       rejected repeats, might be enough.
-- [ ] **Agents write findings as text instead of calling the tool.** The Web Analyzer replied with
-      findings as markdown JSON blocks without a `tool` key, so nothing was recorded. One of them was
-      an invented XSS. It ended with a question to the user. The order was correctly marked "no tool
-      used". Options: a format-correction retry when a reply has finding-shaped JSON but no tool
-      call, and/or a stricter Web Analyzer prompt.
+- [ ] **The Web Analyzer can still invent a finding and record it.** Findings written as text now get
+      one correction that says to record only what a tool's output shows (`recordingCorrection`), but
+      nothing checks a recorded `create_finding` against the task's runs. The Web Analyzer also ended a
+      reply with a question to the user, which nothing handles. A stricter Web Analyzer prompt may help.
 - [ ] **Report prose can overstate a finding.** The prompt gives each finding's status and asks for
       conditional wording, but nothing checks the output. The model has described made-up evidence as
       real right next to the label saying nothing backs it.
