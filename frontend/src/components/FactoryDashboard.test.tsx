@@ -141,6 +141,41 @@ describe("FactoryDashboard", () => {
     await waitFor(() => expect(generate).toHaveBeenCalledWith("Mission A Report", ["f1"]));
   });
 
+  it("leaves a likely repeat at the same place out of the one-click report, and says so", async () => {
+    const reportingMission: Mission = { ...mission, status: "reporting" };
+    setupHooks();
+    mockUseFindings.mockReturnValue({
+      findings: [
+        { id: "agent", status: "confirmed", severity: "medium", createdAt: 2, backedByRun: true, sameLocationAs: ["ffuf"] },
+        { id: "ffuf", status: "confirmed", severity: "medium", createdAt: 1, backedByRun: true, sameLocationAs: ["agent"] },
+      ] as never,
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+    });
+    const generate = vi.fn().mockResolvedValue({ id: "r1" });
+    mockUseReports.mockReturnValue({
+      reports: [],
+      loading: false,
+      generating: false,
+      streamingText: "",
+      error: null,
+      refresh: vi.fn(),
+      generate,
+      remove: vi.fn(),
+      setStatus: vi.fn(),
+    });
+    render(<FactoryDashboard agents={[]} mission={reportingMission} />);
+
+    expect(screen.getByText(/Ready for a report from 1 confirmed finding\./)).toBeInTheDocument();
+    expect(screen.getByText(/1 confirmed finding is at the same place, rated the same/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Generate report now" }));
+    await waitFor(() => expect(generate).toHaveBeenCalledWith("Mission A Report", ["ffuf"]));
+  });
+
   it("leaves confirmed findings no run backs out of the one-click report, and says so", async () => {
     const reportingMission: Mission = { ...mission, status: "reporting" };
     setupHooks();

@@ -25,10 +25,6 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       show the flags are common.
 - [ ] **Report remediation loses code blocks.** Sanitizing removes all of them, real config snippets
       included. Accepted for now: a lost snippet costs less than invented scan output.
-- [ ] **The one-click report can include both findings of a same-place pair.** The drawer says when
-      two findings are at the same place (`sameLocationAs`), but the dashboard's report takes every backed
-      confirmed finding. A pair the validator didn't settle as a duplicate is reported twice, unless a
-      human deselects one.
 
 ## Factory and data
 

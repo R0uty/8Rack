@@ -298,6 +298,12 @@ in control of what runs and against what.
   run, or its evidence is found in recorded output. The UI labels the rest "No run". The dashboard's
   "Generate report now" takes only backed confirmed findings and says how many it left out. A human can
   still select one on the Findings page, which warns that the report will mark it as unbacked.
+- **Likely repeats stay out of the one-click report too** (`frontend/src/lib/reportSelection.ts`).
+  Oldest first, a confirmed finding is left out when one already taken is at the same place
+  (`sameLocationAs`) and has the same severity. Without this, a pair the validator didn't settle as a
+  duplicate would be reported twice. A finding at the same place with a different severity stays, since it
+  is more likely a different issue. This is the same rule as `orchestrator.ts#duplicateSeverityRefusal`.
+  The dashboard says how many it left out, and a human can still select them on the Findings page.
 - The prompt states each finding's status and asks for conditional wording when it isn't confirmed.
 - **The prose is checked against the findings** (`reportProseCheck.ts#checkProse`, deterministic, no
   extra model call). Each finding's narrative is checked against that finding:

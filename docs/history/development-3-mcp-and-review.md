@@ -1181,6 +1181,27 @@ Tests:
 
 Backend 773, frontend 278.
 
+## Likely repeats left out of the one-click report (2026-12-04)
+
+The open item from the section above is now fixed. The dashboard's "Generate report now" took every
+backed confirmed finding. So when two findings were at the same place and the validator hadn't settled
+them as duplicates, both went into the report.
+
+How it works now:
+- `frontend/src/lib/reportSelection.ts#selectForReport` goes through the confirmed findings oldest
+  first.
+- It leaves out a finding when a finding it has already taken is listed in that finding's
+  `sameLocationAs` and has the same severity.
+- A finding at the same place with a different severity stays: an info listing and a high XSS on one
+  path are likely two issues. The backend applies the same rule when it refuses a duplicate verdict
+  against a lower-rated original.
+- A finding that was left out for having no run behind it doesn't count as taken. So a backed
+  finding at its place still goes in.
+- The dashboard says how many it left out as likely repeats. A human can still select them on the
+  Findings page.
+
+Tests: `reportSelection.test.ts` 4, `FactoryDashboard.test.tsx` 1. Frontend 283.
+
 ## Fourteen more tools on the MCP tool server (2026-12-04)
 
 The user asked for more tool support, in four groups (web vulnerability scanners, recon breadth,
