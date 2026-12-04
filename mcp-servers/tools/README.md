@@ -37,6 +37,54 @@ MCP_TOKEN_TOOLS=<the same value as TOOLS_MCP_TOKEN>
 
 Restart the backend, open Tools → MCP servers, and enable the tools you want agents to use.
 
+## In a Kali container
+
+One way to get a scanning host on the same machine as 8Rack is a Kali container with the tools and
+this server installed in it, saved as an image and run with Docker Compose.
+
+1. Start a container from `kalilinux/kali-rolling`, mounting a host folder at `/workspace`.
+2. Install the tools (see "What it runs" below).
+3. Copy this directory to `/opt/8rack-tools` and install it there, as in "Run it". In its `.env`:
+   - set `TOOLS_WORKSPACE_ROOT` to a folder under `/workspace`, for example `/workspace/8rack`;
+   - keep `TOOLS_MCP_HOST=127.0.0.1`.
+4. Save the container as an image:
+
+   ```bash
+   docker commit \
+     --change 'WORKDIR /opt/8rack-tools' \
+     --change 'CMD ["/opt/8rack-tools/.venv/bin/python", "-m", "tools_server"]' \
+     <container> kali-ai:8rack-tools
+   ```
+
+   The image then starts the server on its own.
+5. Run the image with a `docker-compose.yml` like this:
+
+```yaml
+services:
+  kali-ai:
+    image: kali-ai:8rack-tools
+    pull_policy: never        # built locally with docker commit, not in a registry
+    container_name: kali-ai
+    network_mode: host        # the server binds 127.0.0.1:8767 on the host itself
+    restart: unless-stopped
+    volumes:
+      - ./workspace:/workspace
+```
+
+`docker compose up -d` starts the container. Point `backend/.env` at `http://127.0.0.1:8767/mcp`, as
+in "Run it".
+
+**About this setup:**
+- **The token is in the image.** The `.env`, and so the token, is saved inside the image. Don't push
+  the image to a registry.
+- **Host networking.** With host networking, plain `http` on loopback works and 8Rack accepts it.
+  Scans leave from this machine's own address.
+- **Changing the server or adding a tool.** After you change the server code or install a tool
+  inside the running container, `docker commit kali-ai kali-ai:8rack-tools` again. Otherwise the next
+  `docker compose up --force-recreate` brings back the old image. A container started with
+  `docker run` instead of Compose has to be removed before `docker compose up` can create one with the
+  same name.
+
 ## HTTPS and a remote host
 
 8Rack refuses plain `http` to anything but localhost, so a real scanning host must serve HTTPS. Two
