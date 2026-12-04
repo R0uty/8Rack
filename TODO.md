@@ -10,10 +10,6 @@ design change in `DEVELOPMENT.md` if there is one.
 These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, the 2026-11-21 run at
 16k context included.
 
-- [ ] **The Web Analyzer can still invent a finding and record it.** It's labelled "No run" and kept
-      out of the dashboard's report (`backedByRun`), but it is still recorded and counted. The Web
-      Analyzer also ended a reply with a question to the user, which nothing handles. A stricter Web
-      Analyzer prompt may help.
 - [ ] **The prose check is pattern-based.** `reportProseCheck.ts` catches invented CVEs, IPs and target
       URLs, "confirmed" on unconfirmed findings, cited output on unbacked ones and inflated severity. It
       flags rather than fixes. Paraphrased overstatement ("this lets anyone take over the server") gets

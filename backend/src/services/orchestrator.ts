@@ -12,6 +12,7 @@ import {
 } from "./toolManager.js";
 import { getStatus as getRagStatus, search as searchKnowledgeBase } from "./knowledgeBase.js";
 import { listMcpTools } from "./mcpClient.js";
+import { executionContaining } from "./reportEvidence.js";
 import {
   createAgentFinding,
   getFinding,
@@ -389,8 +390,10 @@ export async function buildToolsPreamble(
     `\\"target\\":\\"<${EXAMPLE_PLACEHOLDERS.target}>\\",\\"value\\":\\"<${EXAMPLE_PLACEHOLDERS.value}>\\",` +
     `\\"evidence\\":\\"<${EXAMPLE_PLACEHOLDERS.evidence}>\\"}"]} - replace every <...> with what this task's ` +
     "tool output actually shows. Required: type, severity, title, " +
-    `description, target, value. Valid types: ${VALID_FINDING_TYPES.join(", ")}. Valid severities: ` +
-    `${VALID_SEVERITIES.join(", ")}. Optional: parameter, impact, reproductionSteps, evidence, ` +
+    "description, target, value, and evidence - the exact lines of a tool run's output in this mission that " +
+    "show it, copied character for character; a finding whose evidence no tool output contains is refused. " +
+    `Valid types: ${VALID_FINDING_TYPES.join(", ")}. Valid severities: ` +
+    `${VALID_SEVERITIES.join(", ")}. Optional: parameter, impact, reproductionSteps, ` +
     "confidence (0-1), tags (array of strings). Never use type \"confirmed_vulnerability\" yourself - " +
     'always "potential_vulnerability", a human/validator promotes it. Does not require approval - ' +
     "it records data, it doesn't execute anything.";
@@ -620,6 +623,15 @@ export function recordingCorrectionNote(agentId: string, messages: ChatMessage[]
       '"confirmed" needs a completed tool run in this task; if you couldn\'t reproduce it, record "false_positive".'
     );
   }
+
+  // Nothing answers mid-order: a question at the end of a reply only ends the work order there. Seen
+  // live from the Web Analyzer.
+  if (/\?\s*$/.test(reply.trim())) {
+    return (
+      "Nobody answers questions during a work order - this reply would end it unanswered. Decide yourself: " +
+      "request the tool you need, record what a tool's output showed, or finish with a plain summary of what you found."
+    );
+  }
   return undefined;
 }
 
@@ -825,6 +837,22 @@ function parseCreateFindingArgs(args: string[]): { input: FindingCreateInput } |
  * real Finding via findingsManager.ts#createAgentFinding, same tool-result envelope shape as every
  * other pseudo-tool.
  */
+/**
+ * The refusal for an agent finding whose evidence no recorded tool output contains. A 7b Web Analyzer
+ * recorded findings nothing it ran showed; labelling them "No run" afterwards kept them out of reports
+ * but not out of the mission. Quoting real output is the one thing a model can't fake here: the text
+ * has to be in what 8Rack recorded (reportEvidence.ts#quotedIn, the same check reports use).
+ */
+export function ungroundedFindingRefusal(evidence: string | undefined): string {
+  return (
+    "Not recorded: a finding needs \"evidence\" copied exactly from the output of a tool run in this mission - " +
+    "whole lines, character for character. " +
+    (evidence?.trim() ? "No tool output in this mission contains the evidence you gave. " : "You gave no evidence. ") +
+    "Copy the lines that show it from the output above. If no output you have shows it, don't record it - " +
+    "run a tool that would show it first."
+  );
+}
+
 async function runCreateFinding(missionId: string, agentId: string, args: string[]): Promise<string> {
   const copied = copiedExamplePlaceholder(CREATE_FINDING_TOOL, args);
   if (copied) return copied;
@@ -832,9 +860,16 @@ async function runCreateFinding(missionId: string, agentId: string, args: string
   if ("error" in parsed) {
     return JSON.stringify({ tool: CREATE_FINDING_TOOL, status: "failed", success: false, message: parsed.error });
   }
+  const evidence = parsed.input.evidence;
+  const backing = evidence
+    ? executionContaining(evidence, listExecutions(missionId).filter((e) => e.status === "completed"))
+    : undefined;
+  if (!backing) {
+    return JSON.stringify({ tool: CREATE_FINDING_TOOL, status: "failed", success: false, message: ungroundedFindingRefusal(evidence) });
+  }
 
   try {
-    const finding = await createAgentFinding(missionId, agentId, parsed.input);
+    const finding = await createAgentFinding(missionId, agentId, parsed.input, backing.id);
     return pseudoToolResult(CREATE_FINDING_TOOL, `Finding recorded: [${finding.severity}] ${finding.title} (id: ${finding.id})`);
   } catch (err) {
     return JSON.stringify({

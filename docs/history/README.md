@@ -92,6 +92,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - Likely repeats left out of the one-click report (2026-12-04)
 - Fourteen more tools on the MCP tool server (2026-12-04)
 - Repeated fetches in one task get the earlier output (2026-12-04)
+- Agent findings must quote recorded output; questions are sent back (2026-12-04)
 
 ## Plans and lists
 

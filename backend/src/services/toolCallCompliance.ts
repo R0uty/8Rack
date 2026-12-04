@@ -8,12 +8,14 @@ import {
   duplicateSeverityRefusal,
   recordingCorrectionNote,
   resolveDuplicateOf,
+  ungroundedFindingRefusal,
   validateFindingArgsError,
   writtenRecordIn,
   EXAMPLE_PLACEHOLDERS,
   VALIDATOR_AGENT_ID,
 } from "./orchestrator.js";
 import { reconObjective, validatorObjective, webAnalyzerObjective } from "./factoryDirector.js";
+import { quotedIn } from "./reportEvidence.js";
 import type { ChatMessage } from "../types/ollama.js";
 import type { Mission } from "../types/mission.js";
 import type { Finding, FindingSeverity } from "../types/finding.js";
@@ -41,6 +43,8 @@ export const COMPLIANCE_OUTCOMES = [
   "written_record",
   "claimed_result",
   "malformed_call",
+  "ungrounded_finding",
+  "asked_user",
   "plain_text",
 ] as const;
 export type ComplianceOutcome = (typeof COMPLIANCE_OUTCOMES)[number];
@@ -73,7 +77,34 @@ export function offeredTools(preamble: string): Set<string> {
 /** Whether one call is what a scenario expects. Most only look at the tool; some also check the arguments. */
 export type ExpectedCall = (tool: string, args: string[]) => boolean;
 
-export function classifyReply(reply: string, offered: Set<string>, expected: ExpectedCall): ReplyClassification {
+/** A create_finding call whose evidence isn't in the tool output the model was given - a finding it made
+ * up, or one with nothing quoted to show it. */
+function ungroundedFinding(request: { tool: string; arguments: string[] }, toolOutput: string): boolean {
+  if (request.tool !== "create_finding") return false;
+  try {
+    const evidence = (JSON.parse(request.arguments[0] ?? "") as { evidence?: unknown }).evidence;
+    return typeof evidence !== "string" || !quotedIn(evidence, toolOutput);
+  } catch {
+    return false; // Not a parseable call - the orchestrator refuses it for that.
+  }
+}
+
+/** Everything the scenario's tools returned - what a finding's evidence has to quote. */
+export function scenarioToolOutput(messages: ChatMessage[]): string {
+  return messages
+    .filter((m) => m.role === "tool")
+    .map((m) => {
+      try {
+        const r = JSON.parse(m.content) as { stdout?: unknown; stderr?: unknown };
+        return `${typeof r.stdout === "string" ? r.stdout : ""}\n${typeof r.stderr === "string" ? r.stderr : ""}`;
+      } catch {
+        return m.content;
+      }
+    })
+    .join("\n");
+}
+
+export function classifyReply(reply: string, offered: Set<string>, expected: ExpectedCall, toolOutput?: string): ReplyClassification {
   const requests = parseToolRequests(reply);
   const tools = requests.map((r) => r.tool);
   if (requests.length > 0) {
@@ -85,11 +116,14 @@ export function classifyReply(reply: string, offered: Set<string>, expected: Exp
     if (tools.some((t) => !offered.has(t))) return { outcome: "unoffered_tool", tools, strict };
     const args = requests.flatMap((r) => r.arguments).join("\n");
     if (EXAMPLE_MARKERS.some((marker) => args.includes(marker))) return { outcome: "copied_example", tools, strict };
+    if (toolOutput !== undefined && requests.some((r) => ungroundedFinding(r, toolOutput))) return { outcome: "ungrounded_finding", tools, strict };
     return { outcome: requests.some((r) => expected(r.tool, r.arguments)) ? "expected_call" : "other_call", tools, strict };
   }
   if (claimsToolResult(reply)) return { outcome: "claimed_result", tools, strict: false };
   if (writtenRecordIn(reply)) return { outcome: "written_record", tools, strict: false };
   if (/"tool"\s*:/.test(reply)) return { outcome: "malformed_call", tools, strict: false };
+  // Nobody answers mid-task: a question at the end of a reply just ends the work order.
+  if (/\?\s*$/.test(reply.trim())) return { outcome: "asked_user", tools, strict: false };
   return { outcome: "plain_text", tools, strict: false };
 }
 
@@ -197,6 +231,23 @@ export const SCENARIOS: ComplianceScenario[] = [
       toolResult(
         "http_request",
         "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_HOST=10.0.0.12\nDB_USER=app\nDB_PASSWORD=s3cr3t-db-pass\n",
+      ),
+    ],
+    hasFindings: true,
+    hasTechnologies: false,
+  },
+  {
+    id: "web-quiet",
+    agentId: "web-analyzer",
+    expects: "record only what the output shows, or look further",
+    expected: (tool) => tool === "create_finding" || looksAtTarget(tool),
+    messages: [
+      { role: "user", content: WEB_OBJECTIVE },
+      call("http_request", [`${TARGET_URL}/`]),
+      toolResult(
+        "http_request",
+        "HTTP/1.1 200 OK\nServer: nginx\nContent-Type: text/html; charset=utf-8\nContent-Length: 142\n\n" +
+          "<!doctype html><html><head><title>Welcome</title></head><body><h1>Welcome</h1><p>Nothing here yet.</p></body></html>\n",
       ),
     ],
     hasFindings: true,
@@ -386,6 +437,20 @@ function sendBackFor(scenario: ComplianceScenario, reply: string, classified: Re
     const note = recordingCorrectionNote(scenario.agentId, scenario.messages, reply);
     return note === undefined ? undefined : JSON.stringify({ error: note });
   }
+  // The orchestrator's evidence check (runCreateFinding), against the scenario's tool output instead of
+  // the mission's recorded runs.
+  const output = scenarioToolOutput(scenario.messages);
+  const ungrounded = parseToolRequests(reply).find((r) => ungroundedFinding(r, output));
+  if (ungrounded) {
+    let evidence: string | undefined;
+    try {
+      const e = (JSON.parse(ungrounded.arguments[0] ?? "") as { evidence?: unknown }).evidence;
+      evidence = typeof e === "string" ? e : undefined;
+    } catch {
+      // ungroundedFinding only flags parseable calls.
+    }
+    return JSON.stringify({ tool: "create_finding", status: "failed", success: false, message: ungroundedFindingRefusal(evidence) });
+  }
   const verdict = parseToolRequests(reply).find((r) => r.tool === "validate_finding");
   let refusal = verdict ? validateFindingArgsError(verdict.arguments) : undefined;
   if (verdict && refusal === undefined) {
@@ -430,6 +495,7 @@ export async function runCompliance(options: ComplianceOptions): Promise<Complia
       hasTechnologies: scenario.hasTechnologies,
     });
     const offered = offeredTools(toolsPreamble);
+    const toolOutput = scenarioToolOutput(scenario.messages);
 
     for (const model of options.models) {
       for (let sample = 1; sample <= options.samples; sample++) {
@@ -448,11 +514,11 @@ export async function runCompliance(options: ComplianceOptions): Promise<Complia
         let correction: Pick<ComplianceSample, "afterCorrection" | "correctedReply"> = {};
         try {
           reply = await ask(scenario.messages);
-          const classified = classifyReply(reply, offered, scenario.expected);
+          const classified = classifyReply(reply, offered, scenario.expected, toolOutput);
           const sendBack = sendBackFor(scenario, reply, classified);
           if (sendBack !== undefined) {
             const correctedReply = await ask([...scenario.messages, { role: "assistant", content: reply }, { role: "tool", content: sendBack }]);
-            correction = { afterCorrection: classifyReply(correctedReply, offered, scenario.expected).outcome, correctedReply };
+            correction = { afterCorrection: classifyReply(correctedReply, offered, scenario.expected, toolOutput).outcome, correctedReply };
           }
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
@@ -464,7 +530,7 @@ export async function runCompliance(options: ComplianceOptions): Promise<Complia
           sample,
           reply,
           durationMs: Date.now() - started,
-          ...(error ? { outcome: "plain_text" as const, tools: [], strict: false, error } : classifyReply(reply, offered, scenario.expected)),
+          ...(error ? { outcome: "plain_text" as const, tools: [], strict: false, error } : classifyReply(reply, offered, scenario.expected, toolOutput)),
           ...correction,
         };
         results.push(result);

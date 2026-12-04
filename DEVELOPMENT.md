@@ -161,6 +161,16 @@ in control of what runs and against what.
   count as tool calls, so an order that still records nothing keeps its "no tool used" mark. Small
   models wrote findings as markdown JSON (one was an invented XSS), and validators reasoned to a
   verdict and stopped in prose.
+- **An agent finding must quote recorded output** (`runCreateFinding`). `evidence` is required, and
+  it must appear in the output of a completed tool run in this mission (`reportEvidence.ts#quotedIn`:
+  12+ characters, whitespace and terminal codes normalized - the same rule reports use). A finding
+  without it is refused with `ungroundedFindingRefusal`, which tells the agent to copy the lines or run
+  a tool first. A recorded finding is linked to the run it quotes (`executionIds` and its evidence
+  item's `executionId`), so it is `backedByRun` from the start. The Web Analyzer had recorded findings
+  no run showed; they were labelled "No run" but still counted.
+- **A final reply that ends in a question is sent back once** (`recordingCorrectionNote`): nobody
+  answers during a work order, so the note tells the agent to decide - request a tool, record what
+  output showed, or finish with a summary. It shares the `MAX_RECORDING_CORRECTIONS` budget.
 - **Task states:** `running`, `waiting_confirmation`, `waiting_guidance` (a failed or refused request
   that needs a human note), then `completed` / `failed` / `cancelled` / `max_executions_reached` /
   `max_time_reached`.
@@ -464,10 +474,12 @@ in control of what runs and against what.
   the tool-call convention. It needs Ollama, not the backend. It asks for model replies only: no tool
   runs, nothing is recorded, and no mission data is touched.
 
-  Five scenarios cover the agents the factory runs:
+  Eight scenarios cover the agents the factory runs:
   - `recon-start`, `web-start` and `validator-start` use the Factory Director's own opening objectives
     (`factoryDirector.ts#reconObjective` and its siblings).
   - `web-record` adds a canned `.env` response.
+  - `web-quiet` adds an ordinary nginx welcome page, where nothing should be recorded beyond what it
+    shows; a further request or a finding quoting it is on task.
   - `validator-verdict` adds a canned query and a reproduction.
   - `validator-duplicate` gives the same `.env` reported twice, and expects `"duplicate"` pointing at the
     first one.
@@ -484,6 +496,9 @@ in control of what runs and against what.
   - `unoffered_tool`;
   - `copied_example`: arguments carrying one of the preamble's example placeholders
     (`EXAMPLE_PLACEHOLDERS`). The orchestrator refuses such calls; the harness counts them;
+  - `ungrounded_finding`: a `create_finding` whose evidence no tool output in the scenario contains
+    (the orchestrator refuses it, and the harness replays that refusal);
+  - `asked_user`: a plain reply that ends in a question;
   - `written_record`, `claimed_result`, `malformed_call` or `plain_text`.
 
   When a real task would send the reply back (`orchestrator.ts#recordingCorrectionNote`), the same note
