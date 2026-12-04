@@ -73,9 +73,14 @@ whole process group is killed.
 | TLS | sslscan |
 
 Each has a parser in 8Rack (`backend/src/parsers/`), which reads the output format the tool's fixed
-default arguments produce. Install the ones you want on this host; on Kali most are one
-`apt install` away, and the ProjectDiscovery tools (naabu, dnsx, httpx, subfinder, katana, nuclei)
-and gau, waybackurls and dalfox are `go install` builds.
+default arguments produce. Install the ones you want on this host. On Kali all but three are an
+`apt install` of the tool's own name:
+- httpx is packaged as `httpx-toolkit`: link `/usr/bin/httpx-toolkit` as `/usr/local/bin/httpx`;
+- gau is packaged as `getallurls`: link `/usr/bin/getallurls` as `/usr/local/bin/gau`;
+- waybackurls isn't packaged: `go install github.com/tomnomnom/waybackurls@latest`.
+
+Each listed tool carries `_meta["8rack/installed"]`, checked on every list, and 8Rack's setup
+checklist shows any enabled tool that isn't installed here, with the command to install it.
 
 **Refused arguments.** Some options would make a scanner run code or commands on this host, write
 files here, or pull data out of the target. They are refused before anything runs (`blocked_args` in

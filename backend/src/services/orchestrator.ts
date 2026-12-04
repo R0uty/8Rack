@@ -333,7 +333,8 @@ export async function buildToolsPreamble(
   // join the same catalog. A discovered tool stays off this list until a human enables it, and the
   // same execTools allowlist gates them - a directed agent must name the "<server>.<tool>" id.
   const mcpLines = listMcpTools()
-    .filter((t) => t.enabled)
+    // Not installed on the scanning host: offering it would only produce a failed request, as above.
+    .filter((t) => t.enabled && t.installed !== false)
     .filter((t) => allowed === undefined || allowed.includes(t.id))
     .map(
       (t) =>

@@ -161,6 +161,11 @@ function ToolRow({ tool, onToggle }: { tool: McpToolInfo; onToggle?: (id: string
             disabled
           </StatusPill>
         )}
+        {tool.installed === false && (
+          <StatusPill tone="warning" dot={false} className="ml-1.5 px-1.5 py-0.5">
+            not installed
+          </StatusPill>
+        )}
         {tool.description && <span className="text-muted"> — {tool.description}</span>}
       </div>
     </li>

@@ -61,6 +61,13 @@ def _truncate(data: bytes, limit: int) -> tuple[str, bool]:
     return data[:limit].decode("utf-8", "replace"), truncated
 
 
+def resolve_executable(spec: CommandSpec) -> str | None:
+    """The path the tool would run from on this host, or None when it isn't installed."""
+    return shutil.which(spec.executable, path=os.environ.get("PATH")) or (
+        spec.executable if os.path.isabs(spec.executable) and os.path.exists(spec.executable) else None
+    )
+
+
 async def run_command(spec: CommandSpec, args: list[str], settings: Settings) -> CommandResult:
     if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
         raise ToolError("arguments must be an array of strings")
@@ -70,9 +77,7 @@ async def run_command(spec: CommandSpec, args: list[str], settings: Settings) ->
         raise ToolError(f'the "{spec.id}" tool refuses the argument "{refused}" on this server')
     _assert_args_contained(args, settings.workspace_root)
 
-    executable = shutil.which(spec.executable, path=os.environ.get("PATH")) or (
-        spec.executable if os.path.isabs(spec.executable) and os.path.exists(spec.executable) else None
-    )
+    executable = resolve_executable(spec)
     if executable is None:
         raise ToolError(f'the "{spec.id}" tool\'s executable ("{spec.executable}") is not installed on the scanning host')
 

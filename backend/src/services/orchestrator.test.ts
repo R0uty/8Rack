@@ -377,6 +377,20 @@ describe("createTask", () => {
     expect(request.toolsPreamble).not.toContain("tools.nuclei");
   });
 
+  it("leaves out an MCP tool the scanning host says isn't installed", async () => {
+    mockListMcpTools.mockReturnValueOnce([
+      { ...mcpTool("tools.nmap", true), installed: true },
+      { ...mcpTool("tools.nikto", true), installed: false },
+    ]);
+    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
+
+    await createTask("test-agent", "objective", "proj-1");
+
+    const [[request]] = mockStreamAgentChat.mock.calls;
+    expect(request.toolsPreamble).toContain("- tools.nmap:");
+    expect(request.toolsPreamble).not.toContain("tools.nikto");
+  });
+
   it("tells the agent MCP tool paths are relative to the scanning host's workspace, once", async () => {
     mockListMcpTools.mockReturnValueOnce([mcpTool("tools.nmap", true), mcpTool("tools.ffuf", true)]);
     mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));

@@ -15,6 +15,10 @@ const notReady: SetupStatus = {
     { id: "tool:nmap", label: "nmap", state: "ok" },
     { id: "tool:katana", label: "katana", state: "missing", fix: "go install katana" },
   ],
+  toolServers: [
+    { id: "mcp:tools", label: 'Tool server "tools"', state: "ok", detail: "Online, 1 of 2 enabled tools installed" },
+    { id: "mcp-tool:tools.nikto", label: "tools.nikto", state: "missing", fix: "sudo apt install nikto" },
+  ],
   ready: false,
 };
 
@@ -25,7 +29,7 @@ beforeEach(() => {
 
 describe("SetupChecklist", () => {
   it("renders nothing once everything is ready", async () => {
-    mockFetch.mockResolvedValue({ ...notReady, models: [], tools: [], ready: true });
+    mockFetch.mockResolvedValue({ ...notReady, models: [], tools: [], toolServers: [], ready: true });
     const { container } = render(<SetupChecklist />);
     await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
@@ -37,7 +41,8 @@ describe("SetupChecklist", () => {
     expect(await screen.findByRole("region", { name: "Setup checklist" })).toBeInTheDocument();
     expect(screen.getByText("ollama pull qwen2.5:14b")).toBeInTheDocument();
     expect(screen.getByText("go install katana")).toBeInTheDocument();
-    expect(screen.getByText(/1 of 2 need attention/)).toBeInTheDocument();
+    expect(screen.getByText("sudo apt install nikto")).toBeInTheDocument();
+    expect(screen.getAllByText(/1 of 2 need attention/)).toHaveLength(2);
   });
 
   it("stays hidden until a different gap appears", async () => {

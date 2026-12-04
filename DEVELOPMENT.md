@@ -423,6 +423,18 @@ in control of what runs and against what.
   are listed in `buildToolsPreamble`, and an agent's `execTools` allowlist gates them at listing and at
   request time, like local tools. The knowledge-base server's tools are never in the registry and have
   no switch: `knowledgeBase.ts` calls them itself.
+- **The tool server says which tools it has installed.** On every tool list it sets
+  `_meta["8rack/installed"]` per tool (`server.py#ToolsServer`, the same `resolve_executable` the
+  runner uses), so installing a tool there needs no restart. `mcpClient.ts` keeps it as
+  `McpToolInfo.installed`. An enabled tool the host says it lacks isn't offered to agents
+  (`buildToolsPreamble`), for the same reason a missing local tool isn't. Tools → MCP servers marks it
+  "not installed".
+- **The setup checklist checks the tool servers too** (`setupCheck.ts`, re-checking the servers on each
+  `GET /api/setup`). A recon tool missing on this machine counts as ready when an online tool server
+  has the same tool enabled and installed, since agents are offered that copy. Each tool server gets a
+  row (online, or why not), plus one row per enabled tool it lacks with a Kali install command.
+  Before this, the checklist only looked at this machine's PATH and reported tools 8Rack was running
+  fine on Kali as missing.
 - **Two timeouts:** `MCP_REQUEST_TIMEOUT_MS` bounds discovery and the knowledge-base calls,
   `MCP_TOOL_TIMEOUT_MS` (default 15 min) one tool call. The server has its own per-tool timeout too.
 - **What's left** (`TODO.md`): a scan source IP per mission, then step 4 - run the same mission with
@@ -520,7 +532,7 @@ in control of what runs and against what.
 - Edits to `.env` need a backend restart; `tsx watch` doesn't watch it.
 - The ProjectDiscovery tools (`katana`, `subfinder`, `amass`, `httpx`) are often missing, and
   `/usr/bin/httpx` is usually the unrelated Python one. The setup checklist (`GET /api/setup`) reports
-  each case with an install command.
+  each case with an install command, unless a tool server runs the tool instead.
 - The MCP tool server (`mcp-servers/tools/`) can run in a Kali container on the same machine. Give the
   container `--network host` and keep `TOOLS_MCP_HOST=127.0.0.1`. That keeps it a loopback server,
   which 8Rack accepts over plain http. On a bridge network the server would have to bind a

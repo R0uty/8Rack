@@ -9,7 +9,7 @@ import type { SetupItem, SetupStatus } from "../types/setup";
 const HIDDEN_KEY = "8rack.setupChecklistHidden";
 
 function gapsKey(status: SetupStatus): string {
-  return [status.ollama, ...status.models, ...status.tools]
+  return [status.ollama, ...status.models, ...status.tools, ...status.toolServers]
     .filter((i) => i.state !== "ok")
     .map((i) => i.id)
     .sort()
@@ -71,7 +71,8 @@ function Group({ title, items, defaultOpen }: { title: string; items: SetupItem[
 }
 
 /**
- * First-run checklist: Ollama, each agent's model, the embedding model and the recon tools, with the
+ * First-run checklist: Ollama, each agent's model, the embedding model, the recon tools (here, or on a
+ * tool server that runs them) and each tool server with the tools it lacks, with the
  * command that fixes each gap. Shown only while something is missing - before this, each of these
  * surfaced later as a failed work order.
  */
@@ -130,6 +131,11 @@ export function SetupChecklist() {
       </ul>
       <Group title="Models" items={status.models} defaultOpen={status.models.some((m) => m.state === "missing")} />
       <Group title="Recon tools" items={status.tools} defaultOpen={status.tools.some((t) => t.state === "missing")} />
+      <Group
+        title="Tool servers"
+        items={status.toolServers}
+        defaultOpen={status.toolServers.some((t) => t.state === "missing")}
+      />
     </GlassPanel>
   );
 }

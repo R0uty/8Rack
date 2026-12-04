@@ -140,18 +140,25 @@ export function qualifiedToolId(serverId: string, toolName: string): string {
 
 /** Keeps only tools with an accepted name, once each, up to the cap. `enabled` is filled in later
  * from the persisted overrides (see rebuildToolRegistry) - false here is just a placeholder. */
-function acceptedTools(serverId: string, offered: { name: string; description?: string }[]): McpToolInfo[] {
+/** The `_meta` key mcp-servers/tools sets on each listed tool: is its executable installed there. */
+export const INSTALLED_META_KEY = "8rack/installed";
+
+type OfferedTool = { name: string; description?: string; _meta?: Record<string, unknown> };
+
+function acceptedTools(serverId: string, offered: OfferedTool[]): McpToolInfo[] {
   const tools: McpToolInfo[] = [];
   const names = new Set<string>();
   for (const tool of offered) {
     if (tools.length >= MAX_TOOLS_PER_SERVER) break;
     if (!TOOL_NAME.test(tool.name) || names.has(tool.name)) continue;
     names.add(tool.name);
+    const installed = tool._meta?.[INSTALLED_META_KEY];
     tools.push({
       id: qualifiedToolId(serverId, tool.name),
       name: tool.name,
       description: truncate((tool.description ?? "").trim(), MAX_DESCRIPTION_CHARS),
       enabled: false,
+      ...(typeof installed === "boolean" ? { installed } : {}),
     });
   }
   return tools;
@@ -174,7 +181,7 @@ async function checkServer(server: McpServerConfig): Promise<McpServerStatus> {
 
   try {
     await client.connect(transport, { timeout });
-    const offered: { name: string; description?: string }[] = [];
+    const offered: OfferedTool[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_TOOL_PAGES; page++) {
       const result = await client.listTools(cursor ? { cursor } : undefined, { timeout });
@@ -303,6 +310,8 @@ export interface McpTool {
   toolName: string;
   description: string;
   enabled: boolean;
+  /** False when the scanning host says the executable isn't installed (see McpToolInfo.installed). */
+  installed?: boolean;
 }
 
 /** The normalized result of an MCP tool call, shaped so toolManager can build an ExecutionResult. */
@@ -337,7 +346,14 @@ function rebuildToolRegistry(statuses: McpServerStatus[]): void {
     for (const tool of status.tools) {
       const enabled = enabledOverrides.get(tool.id) ?? false;
       tool.enabled = enabled; // the UI reads this straight off the status
-      mcpTools.set(tool.id, { id: tool.id, serverId: status.id, toolName: tool.name, description: tool.description, enabled });
+      mcpTools.set(tool.id, {
+        id: tool.id,
+        serverId: status.id,
+        toolName: tool.name,
+        description: tool.description,
+        enabled,
+        ...(tool.installed !== undefined ? { installed: tool.installed } : {}),
+      });
     }
   }
 }

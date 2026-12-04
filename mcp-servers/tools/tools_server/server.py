@@ -14,7 +14,11 @@ from mcp.server.mcpserver import MCPServer
 
 from .catalog import CommandSpec, default_catalog, validate_catalog
 from .config import Settings
-from .runner import CommandResult, run_command
+from .runner import CommandResult, resolve_executable, run_command
+
+# The _meta key on each listed tool that says whether its executable is installed on this host. 8Rack's
+# setup checklist reads it; it is checked on every list, so installing a tool needs no restart.
+INSTALLED_META_KEY = "8rack/installed"
 
 
 def _make_handler(spec: CommandSpec, settings: Settings) -> Callable[[list[str] | None], Awaitable[CommandResult]]:
@@ -25,10 +29,26 @@ def _make_handler(spec: CommandSpec, settings: Settings) -> Callable[[list[str] 
     return handler
 
 
+class ToolsServer(MCPServer):
+    """An MCPServer whose tool list also says, per tool, whether it is installed here."""
+
+    def __init__(self, catalog: tuple[CommandSpec, ...]) -> None:
+        super().__init__(name="8rack-tools", version="0.1.0")
+        self._specs = {spec.id: spec for spec in catalog}
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            spec = self._specs.get(tool.name)
+            if spec is not None:
+                tool.meta = {**(tool.meta or {}), INSTALLED_META_KEY: resolve_executable(spec) is not None}
+        return tools
+
+
 def create_server(settings: Settings, catalog: tuple[CommandSpec, ...] = ()) -> MCPServer:
     catalog = catalog or default_catalog()
     validate_catalog(catalog)
-    server = MCPServer(name="8rack-tools", version="0.1.0")
+    server = ToolsServer(catalog)
     for spec in catalog:
         # args is the argv after the fixed "<executable> <default_args>" prefix - the server runs the
         # command and returns raw stdout/stderr/exit code; 8Rack already approved it and checked scope.
