@@ -463,6 +463,10 @@ in control of what runs and against what.
 
 ## Testing
 
+- **CI** (`.github/workflows/ci.yml`, GitHub Actions) runs on every pull request and every push to
+  `main`. It covers backend typecheck and tests; frontend `tsc -b`, lint, tests and build; and both MCP
+  servers' pytest suites, on Python 3.14. None of these need Ollama, scanning tools or a target. The
+  smoke test, the compliance harness and live missions do, so they stay manual.
 - `cd backend && npm test`: service tests plus route tests. The route tests use `app.ts#createApp()`
   and `test-utils/httpHarness.ts`, which serves the real app on a random port with the Host and Origin
   the real frontend sends, so the middleware and mount paths are exercised. They mock the service
