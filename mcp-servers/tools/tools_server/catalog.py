@@ -31,6 +31,11 @@ class CommandSpec:
     default_args: tuple[str, ...] = ()
     # Per-tool override of Settings.command_timeout_s, in seconds. None uses the server default.
     timeout_s: float | None = None
+    # Arguments refused outright, as an exact argument or "<flag>=...". For options that turn a scanner
+    # into a way to run code or commands on this host (sqlmap --eval/--os-shell, naabu -nmap-cli), write
+    # files here, or pull data out of the target - a human approves each call, but an approval card
+    # full of flags is easy to wave through, and none of these are needed to find or show a bug.
+    blocked_args: tuple[str, ...] = ()
 
 
 def validate_catalog(catalog: tuple[CommandSpec, ...]) -> None:
@@ -45,6 +50,20 @@ def validate_catalog(catalog: tuple[CommandSpec, ...]) -> None:
             raise CatalogError(f"Tool {spec.id!r} has no executable.")
         if spec.timeout_s is not None and spec.timeout_s <= 0:
             raise CatalogError(f"Tool {spec.id!r} has a non-positive timeout.")
+        for flag in spec.blocked_args:
+            if not flag:
+                raise CatalogError(f"Tool {spec.id!r} has an empty blocked argument.")
+
+
+def blocked_arg(spec: CommandSpec, args: list[str]) -> str | None:
+    """The first argument the spec refuses, or None. "--os-shell" and "--os-shell=x" both match
+    "--os-shell"; "--os-shellx" doesn't."""
+
+    for arg in args:
+        for flag in spec.blocked_args:
+            if arg == flag or arg.startswith(flag + "="):
+                return arg
+    return None
 
 
 def _args_hint(example: str) -> str:
@@ -101,6 +120,125 @@ DEFAULT_CATALOG: tuple[CommandSpec, ...] = (
         description="Web crawler (katana) - collects URLs/endpoints." + _args_hint('["-silent", "-u", "https://example.com"]'),
         executable="katana",
         timeout_s=600,
+    ),
+    # Web vulnerability scanners. Parsers emit potential findings only - a validator or a human confirms.
+    CommandSpec(
+        id="nikto",
+        description="Web server scanner (nikto) - misconfigurations, default files, missing headers."
+        + _args_hint('["-h", "https://example.com"]'),
+        executable="nikto",
+        default_args=("-ask", "no", "-nointeractive"),
+        timeout_s=900,
+    ),
+    CommandSpec(
+        id="sqlmap",
+        description="SQL injection tester (sqlmap), non-interactive. Finds and shows the injection point; "
+        "data dumping and OS/file access are refused." + _args_hint('["-u", "https://example.com/item.php?id=1"]'),
+        executable="sqlmap",
+        default_args=("--batch", "--disable-coloring"),
+        timeout_s=900,
+        blocked_args=(
+            "--eval", "--shell", "--wizard", "--sqlmap-shell",
+            "--os-shell", "--os-pwn", "--os-cmd", "--os-smbrelay", "--os-bof", "--priv-esc",
+            "--file-read", "--file-write", "--file-dest",
+            "--sql-shell", "--sql-query", "--sql-file",
+            "--reg-read", "--reg-add", "--reg-del",
+            "--dump", "--dump-all", "--passwords", "--search",
+        ),
+    ),
+    CommandSpec(
+        id="dalfox",
+        description="XSS scanner (dalfox)." + _args_hint('["url", "https://example.com/search?q=1", "--silence"]'),
+        executable="dalfox",
+        timeout_s=600,
+        # "server" and "mcp" start a listening service instead of a scan.
+        blocked_args=("server", "mcp"),
+    ),
+    CommandSpec(
+        id="wpscan",
+        description="WordPress scanner (wpscan), JSON output - version, plugins, themes, known issues. "
+        "Password attacks are refused." + _args_hint('["--url", "https://example.com"]'),
+        executable="wpscan",
+        default_args=("--no-banner", "--format", "json"),
+        timeout_s=600,
+        blocked_args=("--passwords", "-P", "--usernames", "-U"),
+    ),
+    # Recon breadth.
+    CommandSpec(
+        id="naabu",
+        description="Fast port scanner (naabu), one host:port per line." + _args_hint('["-host", "example.com", "-top-ports", "1000"]'),
+        executable="naabu",
+        default_args=("-silent",),
+        timeout_s=600,
+        # Both run nmap as a command string on this host.
+        blocked_args=("-nmap-cli", "-nmap"),
+    ),
+    CommandSpec(
+        id="dnsx",
+        description="DNS resolver/brute-forcer (dnsx)." + _args_hint('["-resp", "-a", "-d", "example.com", "-w", "wordlists/subdomains.txt"]'),
+        executable="dnsx",
+        default_args=("-silent",),
+        timeout_s=300,
+    ),
+    CommandSpec(
+        id="gau",
+        description="Known URLs from web archives and crawl indexes (gau). Archived, not checked live."
+        + _args_hint('["example.com"]'),
+        executable="gau",
+        timeout_s=300,
+    ),
+    CommandSpec(
+        id="waybackurls",
+        description="Known URLs from the Wayback Machine (waybackurls). Archived, not checked live."
+        + _args_hint('["example.com"]'),
+        executable="waybackurls",
+        timeout_s=300,
+    ),
+    CommandSpec(
+        id="whatweb",
+        description="Web technology fingerprinting (whatweb)." + _args_hint('["https://example.com"]'),
+        executable="whatweb",
+        default_args=("--color=never",),
+        timeout_s=120,
+        # An inline plugin is Ruby code run on this host.
+        blocked_args=("--custom-plugin",),
+    ),
+    CommandSpec(
+        id="wafw00f",
+        description="Web application firewall detection (wafw00f)." + _args_hint('["https://example.com"]'),
+        executable="wafw00f",
+        timeout_s=120,
+    ),
+    # Content discovery.
+    CommandSpec(
+        id="feroxbuster",
+        description="Recursive content discovery (feroxbuster)."
+        + _args_hint('["-u", "https://example.com", "-w", "wordlists/common.txt"]'),
+        executable="feroxbuster",
+        default_args=("--no-state", "--quiet"),
+        timeout_s=600,
+    ),
+    CommandSpec(
+        id="gobuster",
+        description="Directory brute-forcing (gobuster dir mode)."
+        + _args_hint('["dir", "-q", "-u", "https://example.com", "-w", "wordlists/common.txt"]'),
+        executable="gobuster",
+        timeout_s=600,
+    ),
+    CommandSpec(
+        id="arjun",
+        description="Hidden HTTP parameter discovery (arjun)." + _args_hint('["-u", "https://example.com/search"]'),
+        executable="arjun",
+        timeout_s=600,
+    ),
+    # TLS.
+    CommandSpec(
+        id="sslscan",
+        description="TLS/SSL configuration check (sslscan) - protocols, ciphers, certificate, heartbleed."
+        + _args_hint('["example.com:443"]'),
+        executable="sslscan",
+        default_args=("--no-colour",),
+        timeout_s=120,
     ),
 )
 

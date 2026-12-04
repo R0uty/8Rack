@@ -2560,6 +2560,16 @@ describe("repeat of a command that already ran in the mission", () => {
     expect(findReusableRun("proj-reuse", "tools.nmap", NMAP_ARGS)).toBeUndefined();
   });
 
+  it("reuses the tool server's read-only scanners, but never a run that sends attack payloads", () => {
+    const now = Date.now();
+    const run = (toolName: string) =>
+      fixtureExecution({ toolId: `tools.${toolName}`, arguments: ["x"], mcp: { serverId: "tools", toolName }, finishedAt: now });
+    mockListExecutions.mockReturnValue([run("sslscan"), run("sqlmap"), run("dalfox")]);
+    expect(findReusableRun("proj-reuse", "tools.sslscan", ["x"], now)).toBeDefined();
+    expect(findReusableRun("proj-reuse", "tools.sqlmap", ["x"], now)).toBeUndefined();
+    expect(findReusableRun("proj-reuse", "tools.dalfox", ["x"], now)).toBeUndefined();
+  });
+
   it("doesn't reuse an MCP tool that isn't a read-only scanner", () => {
     const run = fixtureExecution({
       toolId: "tools.run_script",

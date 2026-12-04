@@ -1257,8 +1257,13 @@ function wasRejectedBefore(task: OrchestratorTask, toolId: string, args: string[
 /** Read-only scanners whose recorded output can stand in for running the identical command again.
  * Not bash/python/curl/http_request or the filesystem tools: their output can depend on state that
  * changes between runs, or they can change state themselves. An MCP tool counts when its name on
- * the server is one of these (`tools.nmap` is the server's `nmap`). */
-const REUSABLE_RUN_TOOL_IDS = new Set(["nmap", "httpx", "ffuf", "katana", "nuclei", "subfinder", "amass", "whois", "dig", "nslookup"]);
+ * the server is one of these (`tools.nmap` is the server's `nmap`). Not sqlmap or dalfox either: they
+ * send attack payloads that can change the target (a stored payload, a write through an injection). */
+const REUSABLE_RUN_TOOL_IDS = new Set([
+  "nmap", "httpx", "ffuf", "katana", "nuclei", "subfinder", "amass", "whois", "dig", "nslookup",
+  // MCP tool server only (mcp-servers/tools/tools_server/catalog.py).
+  "nikto", "wpscan", "naabu", "dnsx", "gau", "waybackurls", "whatweb", "wafw00f", "feroxbuster", "gobuster", "arjun", "sslscan",
+]);
 /** Older than this, a run is stale enough that asking again is reasonable - it goes to a human. */
 const REUSE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 

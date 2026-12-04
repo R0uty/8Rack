@@ -89,6 +89,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - Recording examples are placeholders, and copying one is refused (2026-12-03)
 - A duplicate verdict has to name what it repeats (2026-12-03)
 - Findings at the same place, and duplicates the validator can actually mark (2026-12-04)
+- Fourteen more tools on the MCP tool server (2026-12-04)
 
 ## Plans and lists
 

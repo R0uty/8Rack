@@ -1,7 +1,7 @@
+import { INTERESTING_PATH } from "./shared.js";
 import type { ParsedFinding } from "../types/finding.js";
 
 const RESULT_LINE = /^(\S+)\s+\[Status:\s*(\d+),\s*Size:\s*(\d+)/;
-const INTERESTING_PATTERN = /\.(git|env|bak|old|sql|zip|config)$|backup|\.git\//i;
 
 /** ffuf's default arguments carry no `-o`/`-json` flag (see builtins.ts), so this parses its
  * plain-text result lines, e.g. "admin  [Status: 200, Size: 1043, Words: 45, Lines: 12, ...]". */
@@ -15,7 +15,7 @@ export function parse(stdout: string, target: string): ParsedFinding[] {
     if (!match) continue;
 
     const [, path, status, size] = match;
-    const interesting = INTERESTING_PATTERN.test(path);
+    const interesting = INTERESTING_PATH.test(path);
 
     findings.push({
       type: interesting ? "interesting_file" : "directory",

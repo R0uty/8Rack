@@ -18,7 +18,7 @@ from typing import TypedDict
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .catalog import CommandSpec
+from .catalog import CommandSpec, blocked_arg
 from .config import Settings
 
 
@@ -65,6 +65,9 @@ async def run_command(spec: CommandSpec, args: list[str], settings: Settings) ->
     if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
         raise ToolError("arguments must be an array of strings")
 
+    refused = blocked_arg(spec, args)
+    if refused is not None:
+        raise ToolError(f'the "{spec.id}" tool refuses the argument "{refused}" on this server')
     _assert_args_contained(args, settings.workspace_root)
 
     executable = shutil.which(spec.executable, path=os.environ.get("PATH")) or (

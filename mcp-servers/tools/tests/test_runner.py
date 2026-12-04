@@ -1,6 +1,7 @@
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from tools_server.catalog import CommandSpec
 from conftest import TEST_CATALOG
 from tools_server.runner import run_command
 
@@ -47,3 +48,12 @@ async def test_a_slow_command_times_out_and_is_killed(settings):
     assert result["timedOut"] is True
     assert result["success"] is False
     assert "timed out" in result["stderr"]
+
+
+@pytest.mark.anyio
+async def test_a_blocked_argument_is_refused_before_anything_runs(settings):
+    spec = CommandSpec(id="echo_blocked", description="echo", executable="echo", blocked_args=("--os-shell",))
+    with pytest.raises(ToolError, match='refuses the argument "--os-shell=1"'):
+        await run_command(spec, ["-u", "x", "--os-shell=1"], settings)
+    result = await run_command(spec, ["--os-shellx"], settings)
+    assert result["success"] is True
