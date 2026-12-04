@@ -103,6 +103,18 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 
 ## Local environment (this machine, not the code)
 
-- [ ] `amass` isn't installed on this machine. katana, subfinder and httpx run on the Kali tool server
-      instead, but amass isn't in its catalog (it is installed in the container). Either install it
-      here or add it to the catalog with a parser check.
+- [ ] amass isn't usable yet, here or on the Kali tool server. Tried on 2026-12-05 with amass v5.1.3
+      (the Kali package, now installed in the `kali-ai:8rack-tools` image) and dropped:
+  - **It exposes a service.** `amass enum` starts an `amass engine` daemon that listens on `:4000`
+    on every interface, with no authentication and no option to bind loopback, and it keeps running
+    after the scan. With the container on host networking (or amass installed here), anyone on the
+    local network can read the results and start scans from this machine's address.
+  - **8Rack gets no output.** `enum` ignored `-timeout 5` and was still running after 7 minutes, and it
+    prints nothing until it finishes; the names it had found were only in its database
+    (`amass subs -names -d <domain>` reads them).
+  - So the built-in Amass tool and the "Subdomain Discovery" scan profile's amass step only work with
+    an older amass, and the setup checklist's install hint (`go install .../amass/v4/...`) is for v4.
+
+  Using it would need the engine kept off the network (a firewall rule for 4000, or a container on
+  its own network), a run that stops on time and then reads the database, and a parser checked
+  against real v5 output.

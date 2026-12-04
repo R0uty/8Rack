@@ -537,6 +537,9 @@ in control of what runs and against what.
 - The ProjectDiscovery tools (`katana`, `subfinder`, `amass`, `httpx`) are often missing, and
   `/usr/bin/httpx` is usually the unrelated Python one. The setup checklist (`GET /api/setup`) reports
   each case with an install command, unless a tool server runs the tool instead.
+- Don't run amass v5 on this machine or in the host-network Kali container as things stand: its
+  `amass engine` listens on `:4000` on every interface, unauthenticated, and outlives the scan. See
+  the amass item in `TODO.md`. If one is left running, stop it (`ss -ltnp | grep :4000`).
 - The MCP tool server (`mcp-servers/tools/`) can run in a Kali container on the same machine. Give the
   container `--network host` and keep `TOOLS_MCP_HOST=127.0.0.1`. That keeps it a loopback server,
   which 8Rack accepts over plain http. On a bridge network the server would have to bind a
