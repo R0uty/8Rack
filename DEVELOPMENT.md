@@ -192,6 +192,16 @@ in control of what runs and against what.
   - Reused runs are kept in `OrchestratorTask.reusedExecutionIds`, and a validator's verdict can rest
     on them.
   - Any change to the arguments, such as a single port, is a new request and goes to a human.
+- **Fetches repeated within one task** (`findSameTaskFetch`). An identical `http_request` or `curl`
+  request that already succeeded in the same task gets that run's output back, marked
+  `repeatOfFetch`. Nothing is fetched again and there's no approval card. The first repeat carries the
+  output again, because the context budget may have shortened the original; later repeats get a short
+  reminder.
+  - This works within one task only, never across a mission. A page can change between requests, but
+    not meaningfully in the minutes since the agent fetched it.
+  - It covers read-only requests only. Anything that sends data or changes the method (`-d`/`--data*`,
+    `--json`, `-F`, `-T`, `-X`/`--request` other than GET or HEAD) goes to a human every time, because a
+    second POST is a second action.
 - **What goes back into the transcript:** tool results pass through `truncateForTranscript`, and
   pseudo-tool results are sent once (no `parsedOutput` copy).
 - **Context budget** (`contextBudget.ts`, called from `chatService.ts` on every agent call): if the

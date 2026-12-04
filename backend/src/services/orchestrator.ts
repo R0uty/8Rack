@@ -1312,6 +1312,62 @@ function reusedRunMessage(execution: ExecutionRecord, alreadyGiven: boolean): st
   });
 }
 
+/** Web fetches whose identical repeat within one task gets the earlier output back (findSameTaskFetch).
+ * Not reused across a mission like the scanners: a web response can change between requests, and an
+ * hour-old page is a different answer. Within one task it was fetched minutes ago and is already in
+ * the agent's transcript. */
+const SAME_TASK_FETCH_TOOL_IDS = new Set(["http_request", "curl"]);
+const SAME_TASK_REPEAT_MARK = "repeatOfFetch";
+
+/** curl arguments that send data or change the method. A repeat of such a request can be meant (a
+ * second POST is a second action), so it always goes to a human. */
+function sendsDataOrChangesMethod(args: string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (/^(-d|--data|--json|-F|--form|-T|--upload-file)/.test(a)) return true;
+    const method = a === "-X" || a === "--request" ? args[i + 1] : /^-X(.+)$/.exec(a)?.[1] ?? /^--request=(.+)$/.exec(a)?.[1];
+    if (method !== undefined && !/^(GET|HEAD)$/i.test(method)) return true;
+  }
+  return false;
+}
+
+/**
+ * The Web Analyzer asked again for a URL it had already fetched in the same task, and each repeat put a
+ * new approval card in front of the human for a page it already had. The newest successful run of the
+ * identical read-only request in this task is returned instead.
+ */
+export function findSameTaskFetch(task: OrchestratorTask, toolId: string, args: string[]): ExecutionRecord | undefined {
+  if (!SAME_TASK_FETCH_TOOL_IDS.has(toolId) || sendsDataOrChangesMethod(args)) return undefined;
+  const key = JSON.stringify(args);
+  for (let i = task.toolExecutionIds.length - 1; i >= 0; i--) {
+    const e = getExecution(task.toolExecutionIds[i]);
+    if (e?.status === "completed" && e.result?.success && e.toolId === toolId && JSON.stringify(e.arguments) === key) return e;
+  }
+  return undefined;
+}
+
+/** The output once more on the first repeat - the context budget may have shortened the original
+ * (contextBudget.ts) - and a bare reminder after that. */
+function sameTaskFetchMessage(execution: ExecutionRecord, alreadyRepeated: boolean): string {
+  const ranAt = new Date(execution.finishedAt ?? execution.createdAt).toISOString();
+  return JSON.stringify({
+    tool: execution.toolId,
+    status: execution.status,
+    success: execution.result?.success ?? false,
+    exitCode: execution.result?.exitCode ?? null,
+    [SAME_TASK_REPEAT_MARK]: true,
+    executionId: execution.id,
+    ranAt,
+    note: alreadyRepeated
+      ? "You already fetched this exactly, in this task - it was not fetched again. Use the output you have: " +
+        "record what it shows or finish. For something it doesn't show, request a different URL."
+      : `You already fetched this exactly, earlier in this task (at ${ranAt}). This is that output again - it ` +
+        "was not fetched again and needed no approval. For something it doesn't show, request a different URL.",
+    stdout: alreadyRepeated ? "" : truncateForTranscript(execution.result?.stdout ?? ""),
+    stderr: alreadyRepeated ? "" : truncateForTranscript(execution.result?.stderr ?? ""),
+  });
+}
+
 function stopForTime(task: OrchestratorTask): OrchestratorTask {
   task.status = "max_time_reached";
   task.error = `Stopped after ${Math.round(env.maxOrchestratorTaskTimeMs / 60_000)} minutes of agent time (MAX_ORCHESTRATOR_TASK_TIME_MS).`;
@@ -1536,6 +1592,16 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
       touch(task);
       return task;
     }
+    return advance(task, onChunk, signal);
+  }
+
+  const fetched = stdin === undefined ? findSameTaskFetch(task, toolRequest.tool, execArguments) : undefined;
+  if (fetched) {
+    const alreadyRepeated = task.messages.some(
+      (m) => m.role === "tool" && m.content.includes(`"${SAME_TASK_REPEAT_MARK}":true`) && m.content.includes(fetched.id),
+    );
+    task.messages.push({ role: "tool", content: sameTaskFetchMessage(fetched, alreadyRepeated) });
+    touch(task);
     return advance(task, onChunk, signal);
   }
 

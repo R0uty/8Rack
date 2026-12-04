@@ -10,10 +10,6 @@ design change in `DEVELOPMENT.md` if there is one.
 These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, the 2026-11-21 run at
 16k context included.
 
-- [ ] **Repeated `http_request` still asks every time.** The Web Analyzer asked again for a URL it had
-      already fetched in the same order. `http_request` is deliberately not reused, because a web
-      response can change between requests. A per-task "you already fetched this" note, like the one for
-      rejected repeats, might be enough.
 - [ ] **The Web Analyzer can still invent a finding and record it.** It's labelled "No run" and kept
       out of the dashboard's report (`backedByRun`), but it is still recorded and counted. The Web
       Analyzer also ended a reply with a question to the user, which nothing handles. A stricter Web

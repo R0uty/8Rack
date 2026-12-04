@@ -23,6 +23,7 @@ import {
   createTask,
   EXAMPLE_PLACEHOLDERS,
   findReusableRun,
+  findSameTaskFetch,
   getTask,
   listTasks,
   parseToolRequest,
@@ -40,6 +41,7 @@ import { writeMissionJson } from "./missionStore.js";
 import type { AgentWithStatus } from "../types/agent.js";
 import type { ChatResponseChunk } from "../types/ollama.js";
 import type { ExecToolWithStatus, ExecutionRecord } from "../types/execTool.js";
+import type { OrchestratorTask } from "./orchestrator.js";
 import type { RagIndexStatus } from "../types/rag.js";
 
 vi.mock("./agentManager.js", () => ({ getAgent: vi.fn() }));
@@ -2443,6 +2445,59 @@ describe("repeat of a rejected request", () => {
 
     expect(mockRequestExecution).toHaveBeenCalledTimes(1);
     expect(resumed.status).toBe("waiting_confirmation");
+  });
+});
+
+describe("repeat of a fetch in the same task", () => {
+  const URL_ARGS = ["http://127.0.0.2:8080/admin/"];
+  const page = (overrides: Partial<ExecutionRecord> = {}) =>
+    fixtureExecution({
+      toolId: "http_request",
+      arguments: URL_ARGS,
+      result: { ...fixtureExecution().result!, stdout: "HTTP/1.1 200 OK\n\n<h1>Admin</h1>" },
+      ...overrides,
+    });
+
+  it("gives the earlier output back once, then a reminder, without a new approval", async () => {
+    const call = JSON.stringify({ tool: "http_request", arguments: URL_ARGS });
+    mockStreamAgentChat.mockImplementation(repliesGenerator([call, call, call, "The admin page is open."]));
+    const record = page({ status: "pending_confirmation" });
+    mockRequestExecution.mockResolvedValue(record);
+    const task = await createTask("test-agent", "objective", "proj-fetch-1");
+    mockRequestExecution.mockClear();
+
+    mockGetExecution.mockImplementation((id) => (id === record.id ? { ...record, status: "completed" } : undefined));
+    const resumed = await resumeTask(task.id);
+
+    expect(mockRequestExecution).not.toHaveBeenCalled();
+    expect(resumed.status).toBe("completed");
+    const repeats = resumed.messages.filter((m) => m.role === "tool" && m.content.includes("repeatOfFetch")).map((m) => JSON.parse(m.content));
+    expect(repeats).toHaveLength(2);
+    expect(repeats[0]).toMatchObject({ executionId: record.id, stdout: expect.stringContaining("<h1>Admin</h1>") });
+    expect(repeats[1].stdout).toBe("");
+    expect(repeats[1].note).toMatch(/not fetched again/);
+  });
+
+  it("only matches a successful read-only request in this task", () => {
+    const done = page();
+    const failed = page({ id: randomUUID(), arguments: ["http://127.0.0.2:8080/slow"], result: { ...done.result!, success: false, timedOut: true } });
+    const post = page({ id: randomUUID(), arguments: ["-X", "POST", "-d", "a=1", "http://127.0.0.2:8080/login"] });
+    const task = { toolExecutionIds: [done.id, failed.id, post.id] } as OrchestratorTask;
+    mockGetExecution.mockImplementation((id) => [done, failed, post].find((e) => e.id === id));
+
+    expect(findSameTaskFetch(task, "http_request", URL_ARGS)?.id).toBe(done.id);
+    expect(findSameTaskFetch(task, "http_request", ["http://127.0.0.2:8080/other"])).toBeUndefined();
+    expect(findSameTaskFetch(task, "http_request", failed.arguments)).toBeUndefined();
+    expect(findSameTaskFetch(task, "http_request", post.arguments)).toBeUndefined();
+    expect(findSameTaskFetch(task, "bash", URL_ARGS)).toBeUndefined();
+    for (const args of [["-XPUT", "u"], ["--request=DELETE", "u"], ["--json", "{}", "u"], ["-F", "f=@x", "u"]]) {
+      const e = page({ id: randomUUID(), arguments: args });
+      mockGetExecution.mockReturnValue(e);
+      expect(findSameTaskFetch({ toolExecutionIds: [e.id] } as OrchestratorTask, "http_request", args)).toBeUndefined();
+    }
+    const head = page({ id: randomUUID(), arguments: ["-X", "HEAD", "u"] });
+    mockGetExecution.mockReturnValue(head);
+    expect(findSameTaskFetch({ toolExecutionIds: [head.id] } as OrchestratorTask, "http_request", head.arguments)?.id).toBe(head.id);
   });
 });
 

@@ -91,6 +91,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - Findings at the same place, and duplicates the validator can actually mark (2026-12-04)
 - Likely repeats left out of the one-click report (2026-12-04)
 - Fourteen more tools on the MCP tool server (2026-12-04)
+- Repeated fetches in one task get the earlier output (2026-12-04)
 
 ## Plans and lists
 
