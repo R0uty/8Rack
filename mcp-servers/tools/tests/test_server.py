@@ -17,6 +17,14 @@ async def test_offers_one_tool_per_catalog_entry(server):
 
 
 @pytest.mark.anyio
+async def test_each_listed_tool_says_whether_it_is_installed(server):
+    async with Client(server) as client:
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+    assert tools["echo_test"].meta == {"8rack/installed": True}
+    assert tools["missing_test"].meta == {"8rack/installed": False}
+
+
+@pytest.mark.anyio
 async def test_calling_a_tool_runs_it_and_returns_structured_output(server):
     async with Client(server) as client:
         result = await client.call_tool("echo_test", {"args": ["hello"]})

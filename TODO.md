@@ -103,5 +103,6 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 
 ## Local environment (this machine, not the code)
 
-- [ ] `katana`, `subfinder` and `amass` aren't installed, and `/usr/bin/httpx` is the Python tool, not
-      ProjectDiscovery's. The setup checklist has the install commands.
+- [ ] `amass` isn't installed on this machine. katana, subfinder and httpx run on the Kali tool server
+      instead, but amass isn't in its catalog (it is installed in the container). Either install it
+      here or add it to the catalog with a parser check.

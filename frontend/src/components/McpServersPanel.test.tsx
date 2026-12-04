@@ -74,6 +74,13 @@ describe("McpServersPanel", () => {
     expect(screen.getByRole("button", { name: "Disable nmap" })).toBeInTheDocument();
   });
 
+  it("marks a tool the scanning host doesn't have installed", () => {
+    setup([server({ tools: [tool({ enabled: true, installed: false }), tool({ id: "tools.ffuf", name: "ffuf", installed: true })] })]);
+    render(<McpServersPanel />);
+
+    expect(screen.getAllByText("not installed")).toHaveLength(1);
+  });
+
   it("shows why a server failed or is misconfigured", () => {
     setup([
       server({ state: "error", error: "The server rejected the token (HTTP 401). Check MCP_TOKEN_TOOLS." }),

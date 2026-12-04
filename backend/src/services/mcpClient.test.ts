@@ -51,7 +51,7 @@ afterEach(async () => {
 /** A real MCP server from the same SDK, in stateless mode, that checks the bearer token the way a
  * scanning host would. `hang` accepts requests and never answers. */
 async function startServer(
-  tools: { name: string; description?: string }[],
+  tools: { name: string; description?: string; _meta?: Record<string, unknown> }[],
   options: { hang?: boolean; onCall?: (name: string, args: unknown) => CallResult } = {},
 ): Promise<TestServer> {
   const httpServer = http.createServer(async (req, res) => {
@@ -167,6 +167,22 @@ describe("refreshServers", () => {
     ]);
     expect(status.checkedAt).toEqual(expect.any(Number));
     expect(listServers()).toEqual([status]);
+  });
+
+  it("reads whether the scanning host has each tool installed, when it says", async () => {
+    const server = await startServer([
+      { name: "nmap", _meta: { "8rack/installed": true } },
+      { name: "nikto", _meta: { "8rack/installed": false } },
+      { name: "ffuf", _meta: { "8rack/installed": "yes" } },
+    ]);
+
+    const [status] = await refreshServers(config(server.url));
+
+    expect(status.tools.map((t) => [t.name, t.installed])).toEqual([
+      ["nmap", true],
+      ["nikto", false],
+      ["ffuf", undefined],
+    ]);
   });
 
   it("skips tool names it won't accept and caps long descriptions", async () => {

@@ -1359,6 +1359,32 @@ report, `reportProseCheck.ts` flags inflated severity, and the validator stage i
 Tests: `orchestrator.test.ts` 3 (refused without backing, linked to the run it quotes, question sent
 back once), `toolCallCompliance.test.ts` 3. Backend 801.
 
+## The setup checklist checks the Kali tool server (2026-12-04)
+
+The dashboard's setup checklist only looked at this machine's PATH. It reported Httpx, Katana and
+Subfinder as missing while 8Rack was running all three on the Kali tool server. It also couldn't say
+whether a tool server's own tools were installed. The `kali-ai` container turned out to run a tool
+server from 2026-11-22 with 8 tools, and 13 of the 14 tools added that day weren't installed in it.
+
+The container was brought up to date by hand: the current `mcp-servers/tools` code, the missing tools
+from Kali's apt (gau as `getallurls`, linked), and waybackurls through `go install`. Then it was saved
+back as the `kali-ai:8rack-tools` image.
+
+The fix in code:
+- The tool server sets `_meta["8rack/installed"]` on each listed tool, checked on every list, so an
+  install needs no restart.
+- `mcpClient.ts` keeps it as `installed`. The preamble leaves out an enabled tool the host lacks, and
+  Tools → MCP servers marks it "not installed".
+- `setupCheck.ts` re-checks the tool servers. A local tool that's missing counts as ready when a tool
+  server runs it (enabled and installed). A new "Tool servers" group lists each server, and each
+  enabled tool it lacks with a Kali install command.
+
+Live, after the change: the checklist shows Httpx, Katana and Subfinder as "runs on tool server
+"tools"", and "Online, 22 of 22 enabled tools installed". Amass is still missing here, correctly: the
+catalog has no amass.
+
+Tests: tool server 1 (36), backend 6 (807), frontend 2 (284).
+
 ## CI on GitHub Actions (2026-12-04)
 
 Until now nothing ran the suites on a pull request; every PR was checked by hand on this machine.

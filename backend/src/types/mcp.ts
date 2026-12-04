@@ -19,6 +19,9 @@ export interface McpToolInfo {
   description: string;
   /** A discovered tool starts disabled; a human enables it before any agent can call it. Persisted. */
   enabled: boolean;
+  /** Whether the scanning host has the tool's executable, from the server's `8rack/installed` `_meta`
+   * (mcp-servers/tools reports it on every list). Absent when the server doesn't say. */
+  installed?: boolean;
 }
 
 export interface McpServerStatus {
