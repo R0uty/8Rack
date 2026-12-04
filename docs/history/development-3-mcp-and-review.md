@@ -1358,3 +1358,18 @@ report, `reportProseCheck.ts` flags inflated severity, and the validator stage i
 
 Tests: `orchestrator.test.ts` 3 (refused without backing, linked to the run it quotes, question sent
 back once), `toolCallCompliance.test.ts` 3. Backend 801.
+
+## CI on GitHub Actions (2026-12-04)
+
+Until now nothing ran the suites on a pull request; every PR was checked by hand on this machine.
+`.github/workflows/ci.yml` runs on each PR and each push to `main`, in four jobs:
+- backend: `npm ci`, typecheck, tests;
+- frontend: `npm ci`, `tsc -b`, lint, tests, build;
+- each MCP server (rag, tools): `pip install -e ".[test]"`, pytest, on Python 3.14 like the local venvs.
+
+Before adding it, every step was run in a fresh checkout of `main`, with fresh `npm ci` and new venvs,
+to catch anything that only passed because of local files: backend 801, frontend 283, rag 29 and tools
+35, all passing.
+
+What CI can't run: the smoke test, the compliance harness and live missions, which need Ollama (and
+tools and a target). They stay manual.
