@@ -1286,3 +1286,36 @@ Tests:
 - Python: `test_catalog.py` 4 and `test_runner.py` 1.
 
 Backend 793; tool server 35.
+
+## Repeated fetches in one task get the earlier output (2026-12-04)
+
+From `TODO.md`: the Web Analyzer asked again for a URL it had already fetched in the same work order,
+and every repeat put a new approval card in front of the human. `http_request` and `curl` were
+deliberately kept out of run reuse (`findReusableRun`), because a web response can change, and an
+hour-old page is a different answer.
+
+The fix is per task only (`orchestrator.ts#findSameTaskFetch`):
+- An identical request that already succeeded **in this task** gets that run's output back, marked
+  `repeatOfFetch`. Nothing is fetched again and no approval is asked.
+- The first repeat carries the output again, because `contextBudget.ts` may have shortened the
+  original. Later repeats get a reminder with no output.
+- Requests that send data or change the method still go to a human every time:
+  - `-d`/`--data*`, `--json`, `-F`/`--form`, `-T`/`--upload-file`;
+  - `-X`/`--request`/`-XPOST` with any method other than GET or HEAD.
+
+  A repeated POST can be a deliberate second action.
+- A failed or timed-out fetch doesn't count, so asking again goes to a human as before.
+- Nothing is reused across tasks or across a mission, so a page re-checked later in the mission is
+  really fetched again.
+
+The check sits after the rejected-repeat check (an exact repeat of a rejected request is still
+refused) and before mission-wide scanner reuse.
+
+Not seen live yet: the logic is deterministic, so it's covered by tests. A live Web Analyzer order
+that revisits a URL would show it.
+
+Tests: `orchestrator.test.ts` 2:
+- the flow: one repeat with output, one bare reminder, no approval;
+- the matching rules: success only, this task only, read-only flags, HEAD allowed.
+
+Backend 795.
