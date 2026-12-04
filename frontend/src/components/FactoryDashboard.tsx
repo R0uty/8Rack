@@ -1,3 +1,4 @@
+import { selectForReport } from "../lib/reportSelection";
 import { useEffect, useState } from "react";
 import { Bell, BellOff, FileText, Pencil, Play, Square, Wrench } from "lucide-react";
 import { FactoryPipeline } from "./FactoryPipeline";
@@ -142,10 +143,9 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
   const activeWorkOrders = workOrders.filter((w) => w.status === "running" || w.status === "waiting_approval" || w.status === "queued").length;
   const potentialFindings = findings.filter((f) => f.status === "potential" || f.status === "investigating").length;
   const confirmed = findings.filter((f) => f.status === "confirmed");
-  // The one-click report takes only what a recorded run backs. A confirmed finding with no run behind it
-  // goes into a report only when a human selects it on the Findings page.
-  const reportableIds = confirmed.filter((f) => f.backedByRun !== false).map((f) => f.id);
-  const unbackedConfirmed = confirmed.length - reportableIds.length;
+  // The one-click report leaves out what no recorded run backs and likely repeats of a finding it already
+  // takes (lib/reportSelection.ts). A human can still select either on the Findings page.
+  const { ids: reportableIds, unbacked: unbackedConfirmed, repeats: repeatedConfirmed } = selectForReport(findings);
   const nextLine = describePreview(preview, agents);
 
   // The Director settles a fully-worked mission at `reporting` and then stops (report generation
@@ -226,6 +226,11 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
               ` ${unbackedConfirmed} confirmed finding${unbackedConfirmed === 1 ? " has" : "s have"} no tool run behind ` +
                 `${unbackedConfirmed === 1 ? "it and is" : "them and are"} left out. Select ${unbackedConfirmed === 1 ? "it" : "them"} ` +
                 `on the Findings page to include ${unbackedConfirmed === 1 ? "it" : "them"}.`}
+            {repeatedConfirmed > 0 &&
+              ` ${repeatedConfirmed} confirmed finding${repeatedConfirmed === 1 ? " is" : "s are"} at the same place, rated the same, ` +
+                `as one already in the report, and ${repeatedConfirmed === 1 ? "is" : "are"} left out as a likely repeat. ` +
+                `Check ${repeatedConfirmed === 1 ? "it" : "them"} on the Findings page and select ${repeatedConfirmed === 1 ? "it" : "them"} ` +
+                `if ${repeatedConfirmed === 1 ? "it's" : "they're"} a different issue.`}
           </span>
           {reportableIds.length > 0 && (
             <Button variant="primary" size="sm" icon={FileText} onClick={handleGenerateReport} disabled={generating}>
