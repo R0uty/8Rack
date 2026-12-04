@@ -52,7 +52,8 @@ cd frontend && npm run build      # tsc -b && vite build
 ```
 
 Automated tests exist on both sides: `cd backend && npm test` (Vitest, service-level unit tests)
-and `cd frontend && npm test` (Vitest + React Testing Library). Verification for a given change is
+and `cd frontend && npm test` (Vitest + React Testing Library), and CI (`.github/workflows/ci.yml`)
+runs them, the typechecks, lint, the frontend build and both MCP servers' pytest suites on every PR. Verification for a given change is
 still routinely rounded out with manual `curl` against the backend and browser automation against
 the frontend, and by running a throwaway mission against a local target - see `DEVELOPMENT.md`'s
 "Testing" section.
