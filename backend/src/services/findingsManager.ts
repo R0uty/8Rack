@@ -327,8 +327,14 @@ export async function createFinding(missionId: string, input: FindingCreateInput
 /** Agent-tool path (see orchestrator.ts's create_finding pseudo-tool) - the task's headline ask for
  * this system: an agent can record a structured finding directly instead of only describing one in
  * plain text. Stamps `relatedAgents` with the creating agent, same dedup/upsert behavior as above. */
-export async function createAgentFinding(missionId: string, agentId: string, input: FindingCreateInput): Promise<Finding> {
-  return upsertFinding(missionId, parsedFromCreateInput(input, agentId), "agent", { agentId });
+/** `executionId`: the run whose output the finding's evidence quotes (orchestrator.ts#runCreateFinding). */
+export async function createAgentFinding(
+  missionId: string,
+  agentId: string,
+  input: FindingCreateInput,
+  executionId?: string,
+): Promise<Finding> {
+  return upsertFinding(missionId, parsedFromCreateInput(input, agentId), "agent", { agentId, executionId });
 }
 
 async function performCveLookup(

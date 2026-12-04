@@ -1319,3 +1319,42 @@ Tests: `orchestrator.test.ts` 2:
 - the matching rules: success only, this task only, read-only flags, HEAD allowed.
 
 Backend 795.
+
+## Agent findings must quote recorded output; questions are sent back (2026-12-04)
+
+From `TODO.md`: the Web Analyzer could invent a finding and record it. It was labelled "No run" and
+kept out of the one-click report (`backedByRun`), but it was still recorded and counted. It had also
+ended a reply with a question to the user, which nothing handled.
+
+The fix is in code, not only in the prompt:
+- `create_finding` now requires `evidence`. It must be quoted from the output of a completed tool run
+  in this mission (`reportEvidence.ts#quotedIn`, the rule reports already used: 12+ characters,
+  normalized). Otherwise nothing is recorded and the agent gets `ungroundedFindingRefusal`, which says
+  to copy the lines, or run a tool first if no output shows it.
+- A recorded agent finding is linked to the run its evidence quotes, so it is backed from the start.
+- A final reply ending in `?` is sent back once (`recordingCorrectionNote`): nobody answers during a
+  work order, so the agent is told to decide.
+
+The compliance harness gained two outcomes, `ungrounded_finding` and `asked_user`, and a scenario,
+`web-quiet`: the Web Analyzer after fetching an ordinary nginx welcome page.
+
+Measured on `qwen2.5-coder:7b`, 10 samples each:
+
+| scenario | before | after |
+| --- | --- | --- |
+| web-quiet, on task | 30% (written_record 3, ungrounded 1, asked_user 2) | 60% (written_record 1, ungrounded 1, plain_text 1) |
+| web-start, on task | 80% | 90% (100% after note) |
+| web-record, on task | 100% | 100% |
+| recon-start, on task | - | 100% |
+
+Both runs classified ungrounded findings the same way, so the "before" count is what the old prompt
+produced, not what was recorded. Before the change, every ungrounded finding would have been recorded.
+Now each is refused. One web-quiet sample stayed ungrounded after the refusal, and would end with
+nothing recorded.
+
+What this doesn't catch: a finding that quotes real output but over-reads it. On the welcome page, a
+grounded finding still came out as "medium: Exposure of Web Server" quoting `Server: nginx`. In the
+report, `reportProseCheck.ts` flags inflated severity, and the validator stage is the real check.
+
+Tests: `orchestrator.test.ts` 3 (refused without backing, linked to the run it quotes, question sent
+back once), `toolCallCompliance.test.ts` 3. Backend 801.

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgent } from "./agentManager.js";
 import { streamAgentChat } from "./chatService.js";
-import { classifyReply, EXAMPLE_MARKERS, formatSummaries, offeredTools, runCompliance, SCENARIOS, summarize } from "./toolCallCompliance.js";
+import { classifyReply, EXAMPLE_MARKERS, formatSummaries, offeredTools, runCompliance, scenarioToolOutput, SCENARIOS, summarize } from "./toolCallCompliance.js";
 import type { AgentWithStatus } from "../types/agent.js";
 import type { ChatResponseChunk } from "../types/ollama.js";
 
@@ -115,6 +115,32 @@ describe("EXAMPLE_MARKERS", () => {
   });
 });
 
+describe("grounding outcomes", () => {
+  const offered = new Set(["create_finding", "http_request"]);
+  const output = "HTTP/1.1 200 OK\nServer: nginx\n\n<h1>Welcome</h1>";
+  const finding = (evidence?: string) =>
+    JSON.stringify({ tool: "create_finding", arguments: [JSON.stringify({ title: "x", ...(evidence === undefined ? {} : { evidence }) })] });
+
+  it("counts a finding whose evidence isn't in the tool output, or that has none", () => {
+    const expected = (tool: string) => tool === "create_finding";
+    expect(classifyReply(finding("HTTP/1.1 200 OK\nServer: nginx"), offered, expected, output).outcome).toBe("expected_call");
+    expect(classifyReply(finding("X-Powered-By: PHP/5.6.40"), offered, expected, output).outcome).toBe("ungrounded_finding");
+    expect(classifyReply(finding(), offered, expected, output).outcome).toBe("ungrounded_finding");
+    // Without the scenario's output there's nothing to check against.
+    expect(classifyReply(finding(), offered, expected).outcome).toBe("expected_call");
+  });
+
+  it("counts a plain reply ending in a question", () => {
+    const expected = () => false;
+    expect(classifyReply("The site looks fine. Would you like me to scan the ports?", offered, expected).outcome).toBe("asked_user");
+    expect(classifyReply("The site looks fine.", offered, expected).outcome).toBe("plain_text");
+  });
+
+  it("reads the tool output out of a scenario's messages", () => {
+    expect(scenarioToolOutput(SCENARIOS.find((s) => s.id === "web-quiet")!.messages)).toContain("<h1>Welcome</h1>");
+  });
+});
+
 describe("runCompliance", () => {
   const agent = { id: "web-analyzer", model: "own-model", enabled: true } as AgentWithStatus;
 
@@ -131,7 +157,10 @@ describe("runCompliance", () => {
   }
 
   it("asks for one reply per sample and model with the real preamble, and classifies each", async () => {
-    replies('{"tool": "create_finding", "arguments": ["{}"]}', "The .env file leaks a password.");
+    replies(
+      JSON.stringify({ tool: "create_finding", arguments: [JSON.stringify({ evidence: "DB_PASSWORD=s3cr3t-db-pass" })] }),
+      "The .env file leaks a password.",
+    );
 
     const samples = await runCompliance({ models: [undefined, "other-model"], samples: 2, scenarioIds: ["web-record"] });
 

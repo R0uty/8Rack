@@ -854,6 +854,13 @@ describe("create_finding tool", () => {
     reproductionSteps: "1. Send a crafted q value\n2. Observe it reflected unescaped",
     evidence: "raw HTTP exchange",
   });
+  // The run whose output that evidence quotes - an agent finding must quote recorded output.
+  const backingRun = fixtureExecution({
+    id: "run-backing-1",
+    result: { ...fixtureExecution().result!, stdout: "GET /search?q=<script> - raw HTTP exchange follows\n" },
+  });
+  beforeEach(() => mockListExecutions.mockReturnValue([backingRun]));
+  afterEach(() => mockListExecutions.mockReturnValue([]));
 
   it("is always listed in the preamble, with no precondition", async () => {
     mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
@@ -892,9 +899,9 @@ describe("create_finding tool", () => {
         id: expect.any(String),
         type: "agent_reasoning",
         content: "raw HTTP exchange",
+        executionId: "run-backing-1",
         createdAt: expect.any(Number),
         agentId: "recon-agent",
-        executionId: undefined,
       },
     ]);
   });
@@ -987,6 +994,34 @@ describe("create_finding tool", () => {
     expect(task.recordCallCount).toBe(env.maxOrchestratorRecordCalls);
     expect(task.toolCallCount).toBe(env.maxOrchestratorRecordCalls);
     expect(task.error).toContain("MAX_ORCHESTRATOR_RECORD_CALLS");
+  });
+
+  it("refuses a finding whose evidence no recorded output contains, or that has none", async () => {
+    const invented = JSON.stringify({ ...JSON.parse(validPayload), evidence: "X-Powered-By: PHP/5.6.40" });
+    const bare = JSON.stringify({ ...JSON.parse(validPayload), evidence: undefined });
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([
+        `{"tool": "create_finding", "arguments": [${JSON.stringify(invented)}]}`,
+        `{"tool": "create_finding", "arguments": [${JSON.stringify(bare)}]}`,
+        "Nothing else to record.",
+      ]),
+    );
+
+    const task = await createTask("web-analyzer", "objective", "proj-create-finding-ungrounded");
+
+    const results = task.messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
+    expect(results.map((r) => r.success)).toEqual([false, false]);
+    expect(results[0].message).toMatch(/No tool output in this mission contains the evidence you gave/);
+    expect(results[1].message).toMatch(/You gave no evidence/);
+    expect(getMissionFindings("proj-create-finding-ungrounded")).toEqual([]);
+  });
+
+  it("links the finding to the run its evidence quotes, so it counts as backed", async () => {
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator([`{"tool": "create_finding", "arguments": [${JSON.stringify(validPayload)}]}`, "Recorded."]),
+    );
+    await createTask("web-analyzer", "objective", "proj-create-finding-linked");
+    expect(getMissionFindings("proj-create-finding-linked")[0].executionIds).toEqual(["run-backing-1"]);
   });
 
   it("lets a task record more than the tool-call cap's worth of findings", async () => {
@@ -1416,7 +1451,9 @@ describe("a finding or verdict written as text instead of recorded", () => {
 
   it("sends the reply back once, and records the finding the model then calls the tool for", async () => {
     const missionId = "proj-written-finding";
-    const call = `{"tool": "create_finding", "arguments": [${JSON.stringify(JSON.stringify(writtenFinding))}]}`;
+    const evidence = "<input name=q value=<script>alert(1)</script>>";
+    mockListExecutions.mockReturnValue([fixtureExecution({ result: { ...fixtureExecution().result!, stdout: `<form>${evidence}</form>` } })]);
+    const call = `{"tool": "create_finding", "arguments": [${JSON.stringify(JSON.stringify({ ...writtenFinding, evidence }))}]}`;
     mockStreamAgentChat.mockImplementation(repliesGenerator([asMarkdown(writtenFinding), call, "Recorded."]));
 
     const task = await createTask("test-agent", "objective", missionId);
@@ -1428,6 +1465,20 @@ describe("a finding or verdict written as text instead of recorded", () => {
     expect(correction).toContain("Nothing was recorded");
     expect(correction).toContain("Drop any finding no tool output supports");
     expect(getMissionFindings(missionId).map((f) => f.title)).toEqual(["Reflected XSS in search"]);
+    mockListExecutions.mockReturnValue([]);
+  });
+
+  it("sends back a final reply that ends in a question, once", async () => {
+    mockStreamAgentChat.mockImplementation(
+      repliesGenerator(["The home page looks ordinary. Would you like me to check the headers?", "Nothing notable on the home page."]),
+    );
+
+    const task = await createTask("web-analyzer", "objective", "proj-question");
+
+    expect(task.status).toBe("completed");
+    expect(task.recordingCorrections).toBe(1);
+    expect(lastToolMessage(task)).toMatch(/Nobody answers questions during a work order/);
+    expect(task.finalResponse).toBe("Nothing notable on the home page.");
   });
 
   it("recognizes findings nested in a wrapper object", async () => {

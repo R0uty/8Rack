@@ -31,12 +31,17 @@ function normalize(text: string): string {
   return text.replace(TERMINAL_CONTROL, "").replace(/\s+/g, " ").trim();
 }
 
+/** Whether `content` appears in `output`, ignoring whitespace and terminal codes. Too short a quote
+ * matches nothing - "200" or "open" appears everywhere. */
+export function quotedIn(content: string, output: string): boolean {
+  const needle = normalize(content);
+  return needle.length >= MIN_MATCHABLE_LENGTH && normalize(output).includes(needle);
+}
+
 /** An agent's create_finding evidence carries no execution link, but when it quotes real output the
  * quote can be checked. */
-function executionContaining(content: string, executions: ExecutionRecord[]): ExecutionRecord | undefined {
-  const needle = normalize(content);
-  if (needle.length < MIN_MATCHABLE_LENGTH) return undefined;
-  return executions.find((e) => e.result && normalize(`${e.result.stdout}\n${e.result.stderr}`).includes(needle));
+export function executionContaining(content: string, executions: ExecutionRecord[]): ExecutionRecord | undefined {
+  return executions.find((e) => e.result && quotedIn(content, `${e.result.stdout}\n${e.result.stderr}`));
 }
 
 export function collectEvidence(finding: Finding, executions: ExecutionRecord[]): FindingEvidence {
