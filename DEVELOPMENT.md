@@ -181,9 +181,11 @@ in control of what runs and against what.
   (tool and arguments) as a successful run in this mission from the last 24 hours, it gets that
   run's recorded output, marked `reused`. Nothing runs, so there's no approval card. A second repeat
   in the same task gets a short reminder instead of the output again. This applies only to the
-  read-only scanners (nmap, httpx, ffuf, katana, nuclei, subfinder, amass, whois, dig, nslookup), not
-  to bash, python, curl, `http_request` or the filesystem tools. Their output can depend on state
-  that changes between runs, or they change state themselves. An MCP tool is reused when its name
+  read-only scanners (nmap, httpx, ffuf, katana, nuclei, subfinder, amass, whois, dig, nslookup, and
+  the tool server's nikto, wpscan, naabu, dnsx, gau, waybackurls, whatweb, wafw00f, feroxbuster,
+  gobuster, arjun and sslscan). It doesn't apply to bash, python, curl, `http_request` or the filesystem
+  tools, whose output can depend on state that changes between runs, or which change state themselves.
+  It doesn't apply to sqlmap or dalfox either: they send attack payloads that can change the target. An MCP tool is reused when its name
   on the server is one of those scanners (`tools.nmap` is the server's `nmap`). Matching is on the
   catalog id, so a local run and an MCP run, or two servers' runs, never stand in for each other:
   they scan from different hosts.
@@ -340,9 +342,37 @@ in control of what runs and against what.
   `MCP_TOKEN_<ID>`, never in the URL). It requires https except for localhost, and follows redirects
   only within the same origin. Tool names and descriptions are untrusted: only safe names are kept,
   with a cap per server and descriptions cut. Each call connects, works and disconnects.
-- **The tool server** (`mcp-servers/tools/`, Python) runs a fixed catalog of eight recon tools (nmap,
-  httpx, nuclei, subfinder, dig, whois, ffuf, katana), not "any command". Each tool's one `args`
-  parameter is the argv appended after a fixed executable and default arguments. It runs argv only,
+- **The tool server** (`mcp-servers/tools/`, Python) runs a fixed catalog of tools, not "any command".
+  - Eight are also local tools: nmap, httpx, nuclei, subfinder, dig, whois, ffuf and katana.
+  - Fourteen run only there (added 2026-12-04):
+    - web scanners: nikto, sqlmap, dalfox, wpscan;
+    - recon: naabu, dnsx, gau, waybackurls, whatweb, wafw00f;
+    - content discovery: feroxbuster, gobuster, arjun;
+    - TLS: sslscan.
+
+  Each tool's one `args` parameter is the argv appended after a fixed executable and default arguments.
+  The default arguments pin an output format the parser reads, for example wpscan's `--format json`
+  and sqlmap's `--batch`. Each one has a parser in `backend/src/parsers/`.
+  - **Refused arguments** (`CommandSpec.blocked_args`, checked before anything runs). These are options
+    that run code or commands on the scanning host, write files there, or pull data out of the target:
+    - sqlmap: `--eval`, `--os-*`, `--file-*`, `--sql-shell`/`--sql-query`, `--dump`/`--dump-all`;
+    - naabu: `-nmap-cli`;
+    - whatweb: `--custom-plugin`;
+    - wpscan: password attacks;
+    - dalfox: `server` mode.
+
+    A human approves each call anyway, but a card full of flags is easy to wave through, and none of
+    these options is needed to find or show a bug.
+  - **The parsers record only what the output shows.** Every vulnerability they record is
+    `potential_vulnerability`. Ratings follow how much the output proves:
+    - dalfox: `[V]` (seen running in a browser) is high, `[R]` (reflected) is medium, `[G]` is low;
+    - sqlmap: only the injection points it identified are recorded, at high;
+    - wpscan: a database match on the version is medium.
+
+    gau and waybackurls URLs are info endpoints at confidence 0.4, tagged `archived` and titled
+    "Archived URL", since they say what was there, not what is. Static files are skipped, and a run
+    records at most 300. Values put the path or URL first, so `findingLocation.ts` compares them with
+    ffuf's and the agents' findings at the same place. It runs argv only,
   with a timeout and output caps, confines path-shaped arguments to its own workspace, and kills the
   process group on timeout or disconnect. It returns raw stdout, stderr and exit code, so 8Rack's
   parsers keep working. It binds loopback by default; any other bind must serve HTTPS, directly or

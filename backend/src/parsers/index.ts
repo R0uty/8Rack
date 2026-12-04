@@ -1,4 +1,4 @@
-import { extractFlagValue, firstPositionalArg, lastPositionalArg } from "./shared.js";
+import { extractFlagValue, firstPositionalArg, firstUrlArg, flagValueOf, hostArg, lastPositionalArg } from "./shared.js";
 import { parse as parseNmap } from "./nmapParser.js";
 import { parse as parseHttpx } from "./httpxParser.js";
 import { parse as parseFfuf } from "./ffufParser.js";
@@ -7,9 +7,24 @@ import { parse as parseNuclei } from "./nucleiParser.js";
 import { parse as parseSubfinder } from "./subfinderParser.js";
 import { parse as parseDig } from "./digParser.js";
 import { parse as parseWhois } from "./whoisParser.js";
+import { parse as parseNikto } from "./niktoParser.js";
+import { parse as parseSqlmap } from "./sqlmapParser.js";
+import { parse as parseDalfox } from "./dalfoxParser.js";
+import { parse as parseWpscan } from "./wpscanParser.js";
+import { parse as parseNaabu } from "./naabuParser.js";
+import { parse as parseDnsx } from "./dnsxParser.js";
+import { parse as parseGau } from "./gauParser.js";
+import { parse as parseWaybackurls } from "./waybackurlsParser.js";
+import { parse as parseWhatweb } from "./whatwebParser.js";
+import { parse as parseWafw00f } from "./wafw00fParser.js";
+import { parse as parseFeroxbuster } from "./feroxbusterParser.js";
+import { parse as parseGobuster } from "./gobusterParser.js";
+import { parse as parseArjun } from "./arjunParser.js";
+import { parse as parseSslscan } from "./sslscanParser.js";
 import type { ParsedFinding } from "../types/finding.js";
 
-type ParserFn = (stdout: string, target: string) => ParsedFinding[];
+/** `args` is the invocation, for the few parsers whose output depends on a flag (arjun's method). */
+type ParserFn = (stdout: string, target: string, args: string[]) => ParsedFinding[];
 
 /** Registry of parsers keyed by exec tool id (backend/src/tools/exec/builtins.ts), each paired
  * with how to extract that tool's scan target from its invocation arguments - target isn't always
@@ -25,6 +40,26 @@ const PARSERS: Record<string, { parse: ParserFn; target: (args: string[]) => str
   // last positional is the query type, not the target), so the *first* non-flag arg is the target.
   dig: { parse: parseDig, target: firstPositionalArg },
   whois: { parse: parseWhois, target: firstPositionalArg },
+  // The rest run only on an MCP tool server (mcp-servers/tools/tools_server/catalog.py); an MCP run
+  // parses under its plain tool name (findingsManager.ts#ingestExecution).
+  nikto: { parse: parseNikto, target: (args) => flagValueOf(args, "-h", "-host", "-url") ?? firstUrlArg(args) },
+  sqlmap: { parse: parseSqlmap, target: (args) => flagValueOf(args, "-u", "--url") ?? firstUrlArg(args) },
+  dalfox: { parse: parseDalfox, target: firstUrlArg },
+  wpscan: { parse: parseWpscan, target: (args) => flagValueOf(args, "--url", "-u") ?? firstUrlArg(args) },
+  naabu: { parse: parseNaabu, target: (args) => flagValueOf(args, "-host") ?? hostArg(args) },
+  dnsx: { parse: parseDnsx, target: (args) => flagValueOf(args, "-d", "-domain") ?? hostArg(args) },
+  gau: { parse: parseGau, target: hostArg },
+  waybackurls: { parse: parseWaybackurls, target: hostArg },
+  whatweb: { parse: parseWhatweb, target: (args) => firstUrlArg(args) ?? lastPositionalArg(args) },
+  wafw00f: { parse: parseWafw00f, target: (args) => firstUrlArg(args) ?? lastPositionalArg(args) },
+  feroxbuster: { parse: parseFeroxbuster, target: (args) => flagValueOf(args, "-u", "--url") },
+  gobuster: { parse: parseGobuster, target: (args) => flagValueOf(args, "-u", "--url") },
+  arjun: {
+    parse: (stdout, target, args) => parseArjun(stdout, target, flagValueOf(args, "-m")?.toUpperCase() ?? "GET"),
+    target: (args) => flagValueOf(args, "-u") ?? firstUrlArg(args),
+  },
+  // sslscan's third parameter is the clock for its expiry check, not the arguments.
+  sslscan: { parse: (stdout, target) => parseSslscan(stdout, target), target: lastPositionalArg },
 };
 
 /** Terminal control sequences, plus the carriage returns that go with them - ffuf wraps every result
@@ -41,7 +76,7 @@ export function parseExecutionOutput(toolId: string, args: string[], stdout: str
   if (!target) return [];
 
   try {
-    return entry.parse(stdout.replace(TERMINAL_CONTROL, ""), target);
+    return entry.parse(stdout.replace(TERMINAL_CONTROL, ""), target, args);
   } catch (err) {
     console.error(`[parsers] parser for "${toolId}" threw:`, err);
     return [];

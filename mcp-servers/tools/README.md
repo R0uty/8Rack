@@ -1,7 +1,7 @@
 # 8Rack tools MCP server
 
-8Rack's recon/scanning tools as an MCP server: it runs a fixed catalog of CLI tools (nmap, httpx,
-nuclei, subfinder, dig, whois, ffuf, katana) over streamable HTTP and returns raw stdout, stderr and
+8Rack's recon/scanning tools as an MCP server: it runs a fixed catalog of CLI tools (see "What it
+runs" below) over streamable HTTP and returns raw stdout, stderr and
 exit code - the shape 8Rack's parsers expect. It runs on the scanning host, so scans come from that
 host's address, not the machine running 8Rack.
 
@@ -64,3 +64,29 @@ A fixed catalog in `tools_server/catalog.py` - never an arbitrary command. Each 
 `TOOLS_WORKSPACE_ROOT`, with a per-tool timeout and output capped at `TOOLS_MAX_OUTPUT_BYTES` per
 stream. Path-shaped arguments are confined to the workspace. On timeout or when 8Rack disconnects, the
 whole process group is killed.
+
+| Group | Tools |
+|---|---|
+| Recon | nmap, naabu, httpx, subfinder, dnsx, dig, whois, gau, waybackurls, whatweb, wafw00f, katana |
+| Content discovery | ffuf, feroxbuster, gobuster, arjun |
+| Vulnerability scanners | nuclei, nikto, sqlmap, dalfox, wpscan |
+| TLS | sslscan |
+
+Each has a parser in 8Rack (`backend/src/parsers/`), which reads the output format the tool's fixed
+default arguments produce. Install the ones you want on this host; on Kali most are one
+`apt install` away, and the ProjectDiscovery tools (naabu, dnsx, httpx, subfinder, katana, nuclei)
+and gau, waybackurls and dalfox are `go install` builds.
+
+**Refused arguments.** Some options would make a scanner run code or commands on this host, write
+files here, or pull data out of the target. They are refused before anything runs (`blocked_args` in
+the catalog):
+- sqlmap: `--eval`, `--os-shell` and the other `--os-*` options, `--file-*`, `--sql-shell` and
+  `--sql-query`, `--dump` and `--dump-all`;
+- naabu: `-nmap-cli`;
+- whatweb: `--custom-plugin`;
+- wpscan: password attacks;
+- dalfox: `server` mode.
+
+**Wordlists** have to be inside `TOOLS_WORKSPACE_ROOT`, for example `wordlists/common.txt`. A
+symlink out of it is refused like any other path outside, so copy the lists in rather than linking
+to `/usr/share/wordlists`.

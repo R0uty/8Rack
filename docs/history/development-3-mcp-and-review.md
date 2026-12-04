@@ -1180,3 +1180,88 @@ Tests:
 - `FindingDetails.test.tsx`: 2.
 
 Backend 773, frontend 278.
+
+## Fourteen more tools on the MCP tool server (2026-12-04)
+
+The user asked for more tool support, in four groups (web vulnerability scanners, recon breadth,
+content discovery, TLS checks), on the MCP tool server only. None of the binaries is installed on the
+8Rack machine. The scanning host (Kali) is where they belong.
+
+Added to `mcp-servers/tools/tools_server/catalog.py`, each with a parser in `backend/src/parsers/`:
+
+| Group | Tools |
+|---|---|
+| Web vulnerability scanners | nikto, sqlmap, dalfox, wpscan |
+| Recon | naabu, dnsx, gau, waybackurls, whatweb, wafw00f |
+| Content discovery | feroxbuster, gobuster, arjun |
+| TLS | sslscan |
+
+Left out:
+- masscan, because it needs raw sockets and root, and naabu covers fast port scans;
+- dirsearch, because it repeats feroxbuster and gobuster;
+- testssl.sh, because sslscan's output is simpler to parse line by line.
+
+Decisions:
+- **Default arguments pin the output format** the parser reads:
+  - nikto: `-ask no -nointeractive`;
+  - sqlmap: `--batch --disable-coloring`;
+  - wpscan: `--no-banner --format json`;
+  - naabu and dnsx: `-silent`;
+  - whatweb: `--color=never`;
+  - feroxbuster: `--no-state --quiet`;
+  - sslscan: `--no-colour`.
+- **`blocked_args`**: a new `CommandSpec` field. The runner refuses a listed argument (exact, or
+  `flag=...`) before anything runs. It covers:
+  - sqlmap's `--eval`, which runs Python on the scanning host;
+  - its OS, file, registry and SQL-shell options;
+  - its data dumps (`--dump`, `--dump-all`, `--passwords`, `--search`), since a bug bounty report needs
+    the injection point, not the data;
+  - naabu's `-nmap-cli` (a command string);
+  - whatweb's `--custom-plugin` (inline Ruby);
+  - wpscan's password attacks;
+  - dalfox's `server` and `mcp` modes.
+- **Ratings follow how much the output shows.**
+  - dalfox: `[V]` is high, `[R]` medium, `[G]` low.
+  - sqlmap: only the "identified the following injection point(s)" block counts, at high. "Might be
+    injectable" lines are ignored.
+  - wpscan: database matches are medium at confidence 0.6, because they're matched on version, not
+    tested.
+  - nikto: medium for source control, env, backup and config hits; low for directory indexing; info for
+    the rest (mostly missing headers).
+  - sslscan: SSLv2 is high; SSLv3 and an expired certificate are medium; TLS 1.0 and 1.1, ciphers under
+    128 bits, RC4, DES and MD5 are low; heartbleed is high.
+- **Archived URLs aren't live.** gau and waybackurls results are info endpoints at confidence 0.4,
+  tagged `archived` and titled "Archived URL". URLs differing only in parameter values are folded, static
+  files are skipped, and a run records at most 300.
+- **Values put the place first,** so `findingLocation.ts` lines them up with ffuf and agent findings:
+  - sqlmap and arjun use `<url>?<param>`;
+  - dalfox uses `<url>?<param> (<kind>)`, so a reflection and a verified hit on one parameter don't
+    merge;
+  - nikto uses `<path> <message>`, so two missing headers on `/` stay apart;
+  - feroxbuster uses the full URL;
+  - gobuster uses the path.
+- **Same shapes as the existing parsers where they overlap.** naabu's port finding matches nmap's
+  (type, target, `80/tcp`). Technology titles are product and version ("Apache 2.4.41"), because the
+  title is what the CVE lookup searches for.
+- **Parsers can now see the arguments** (`ParserFn` takes `args`), for arjun's `-m` method.
+- New helpers in `parsers/shared.ts`:
+  - `flagValueOf`, which handles `--url=x`;
+  - `firstUrlArg`;
+  - `hostArg`, so `gau example.com --threads 5` doesn't take "5" as the target;
+  - `withoutQuery`;
+  - `technologyName`;
+  - `INTERESTING_PATH`, moved from ffuf.
+- **Reuse** (`findReusableRun`): all new tools except sqlmap and dalfox, whose payloads can change the
+  target.
+
+Not verified against the real binaries: they aren't installed here. The samples in the tests follow
+each tool's documented output format. Check each parser against a live run on the scanning host
+(`TODO.md`).
+
+Tests:
+- `newScanners.test.ts`: 8.
+- `newRecon.test.ts`: 12.
+- `orchestrator.test.ts`: 1.
+- Python: `test_catalog.py` 4 and `test_runner.py` 1.
+
+Backend 793; tool server 35.

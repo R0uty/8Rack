@@ -49,3 +49,46 @@ export function parseBareUrlList(stdout: string, tool: string): ParsedFinding[] 
   }
   return findings;
 }
+
+/** The value of the first of `flags` in `args`, as `-u x` or `--url=x`. */
+export function flagValueOf(args: string[], ...flags: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    for (const flag of flags) {
+      if (args[i] === flag && i + 1 < args.length) return args[i + 1];
+      if (args[i].startsWith(`${flag}=`)) return args[i].slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+/** The first argument that is an http(s) URL - for tools that take the URL positionally after a
+ * subcommand (`dalfox url https://...`) or anywhere among their flags. */
+export function firstUrlArg(args: string[]): string | undefined {
+  return args.find((a) => /^https?:\/\//i.test(a));
+}
+
+/** A URL without its query string or fragment. */
+export function withoutQuery(url: string): string {
+  return url.split(/[?#]/)[0];
+}
+
+/** Paths worth a closer look than an ordinary directory: source control, env files, backups, dumps. */
+export const INTERESTING_PATH = /\.(git|env|bak|old|sql|zip|config)$|backup|\.git\//i;
+
+/** "Apache/2.4.41 (Ubuntu)" -> "Apache 2.4.41", "nginx" -> "nginx". A technology finding's title is the
+ * keyword the CVE lookup searches for (findingsManager.ts#lookupCvesForFinding), so it's product and
+ * version only. */
+export function technologyName(raw: string): string {
+  const first = raw.trim().split(/\s+/)[0] ?? "";
+  return first.replace("/", " ").trim();
+}
+
+/** The last argument shaped like a host name (or a URL's host) - for tools whose flags take values, so
+ * the last positional may be a thread count rather than the target (`gau example.com --threads 5`). */
+export function hostArg(args: string[]): string | undefined {
+  for (let i = args.length - 1; i >= 0; i--) {
+    const host = args[i].replace(/^https?:\/\//i, "").split(/[/:?#]/)[0];
+    if (!args[i].startsWith("-") && /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.[a-z]{2,}$/i.test(host)) return host;
+  }
+  return undefined;
+}

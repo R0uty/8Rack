@@ -59,6 +59,12 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
 Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 `docs/history/development-3-mcp-and-review.md` ("Planned: MCP servers as the tool and RAG providers").
 
+- [ ] **Check the fourteen new tool-server parsers against real runs.** The tools are nikto, sqlmap,
+      dalfox, wpscan, naabu, dnsx, gau, waybackurls, whatweb, wafw00f, feroxbuster, gobuster, arjun and
+      sslscan. Their tests use samples in each tool's documented format, because none of the binaries is
+      installed on the 8Rack machine. Run each once on the scanning host against the local test target
+      and fix any line the parser misses. Watch dalfox's PoC brackets and arjun's result lines, which
+      change between versions.
 - [ ] **Local or MCP per tool.** Step 3 put each MCP tool beside the local one as its own
       `<server>.<tool>` catalog entry; the setting that picks one execution path for a tool wasn't
       built. Decide whether step 4's comparison needs it, or whether agents' `execTools` allowlists are
