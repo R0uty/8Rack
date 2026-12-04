@@ -1399,3 +1399,21 @@ to catch anything that only passed because of local files: backend 801, frontend
 
 What CI can't run: the smoke test, the compliance harness and live missions, which need Ollama (and
 tools and a target). They stay manual.
+
+## amass tried on the MCP tool server and dropped (2026-12-05)
+
+amass v5.1.3 was installed in the Kali container (`apt install amass`) and added to the tool server's
+catalog with a parser for v5's relationship lines (`www.example.com (FQDN) --> a_record --> ...`).
+A live passive run against `owasp.org` turned up two problems, and the change was reverted before it
+was committed:
+- `amass enum` starts an `amass engine` daemon, detached from the call, that listens on `:4000` on every
+  interface with no authentication. The container uses host networking and this machine has no
+  firewall, so the engine's API was reachable from the local network, and it kept running after the
+  scan. It has no option to bind loopback. The one left running was killed.
+- `enum` ignored `-timeout 5`, was killed by a 7-minute outer limit, and printed nothing: v5 writes
+  results to its database (`~/.config/amass/asset.db`) and prints only when it finishes. The database
+  had about 1,400 names, readable with `amass subs -names -d owasp.org`.
+
+The parser was never checked against real output, so it went too. `tools.amass` was enabled briefly
+and disabled again before any agent ran it. The amass binary stays in the `kali-ai:8rack-tools` image;
+nothing calls it. What using it would take is in `TODO.md`.
