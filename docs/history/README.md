@@ -99,6 +99,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - Tools can run without asking (2026-12-05)
 - All tools on the Kali tool server (2026-12-05)
 - Security audit H1/H2: strict scope on host arguments, http_request allowlist (2026-12-05)
+- Security audit M1/M2: Kali container off the host network, API access token (2026-12-05)
 
 ## Plans and lists
 

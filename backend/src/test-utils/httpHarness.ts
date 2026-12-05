@@ -2,6 +2,10 @@ import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { env } from "../config/env.js";
 import { createApp } from "../app.js";
+import { setApiToken } from "../services/apiToken.js";
+
+/** The access token every harness request carries unless a test overrides the header. */
+export const TEST_API_TOKEN = "test-api-token-0123456789abcdefghijklmnop";
 
 export interface TestResponse {
   status: number;
@@ -14,11 +18,12 @@ export interface TestServer {
 }
 
 /**
- * The real app (every guard and mount path) on a random port. Requests carry the Host and Origin a
- * browser on the real frontend would send, so hostCheck/originCheck pass the way they do in use -
+ * The real app (every guard and mount path) on a random port. Requests carry the Host, Origin and access
+ * token a browser on the real frontend would send, so hostCheck/originCheck pass the way they do in use -
  * node:http rather than fetch, which won't set Host.
  */
 export async function startTestServer(): Promise<TestServer> {
+  setApiToken(TEST_API_TOKEN);
   const server: Server = createApp().listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
   const { port } = server.address() as AddressInfo;
@@ -36,6 +41,7 @@ export async function startTestServer(): Promise<TestServer> {
             headers: {
               Host: `localhost:${env.port}`,
               Origin: env.corsOrigin,
+              "X-8Rack-Token": TEST_API_TOKEN,
               ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {}),
               ...headers,
             },

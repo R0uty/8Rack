@@ -1,3 +1,5 @@
+import { getApiToken } from "./apiToken";
+
 export class ApiError extends Error {
   code?: string;
   status: number;
@@ -31,8 +33,11 @@ export async function throwForErrorResponse(res: Response): Promise<never> {
 }
 
 export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const token = getApiToken();
+  if (token) headers.set("X-8Rack-Token", token);
   try {
-    return await fetch(input, init);
+    return await fetch(input, { ...init, headers });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new ApiError("Could not reach the backend server", 0, "NETWORK_ERROR");

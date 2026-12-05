@@ -69,3 +69,6 @@ graphify-out/
 
 # superpowers plan-execution scratch (ledgers, briefs)
 .superpowers/
+
+# The API access token (services/apiToken.ts) - a secret.
+backend/data/api-token

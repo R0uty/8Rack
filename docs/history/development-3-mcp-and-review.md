@@ -1536,3 +1536,35 @@ M1 (root on the host network), M2 (no-Origin requests drive the API) and the Low
 `TODO.md`.
 
 Tests: backend 820, tool server 58.
+
+## Security audit M1/M2: Kali container off the host network, API access token (2026-12-05)
+
+- **M1.** The Kali tool server ran as root with `network_mode: host`, so every tool could reach 8Rack's
+  API, Ollama and anything else on the host's loopback, and read every file in the container as root.
+  The user chose a bridge network and a non-root user over keeping host networking with a firewall rule:
+  - Compose now publishes `127.0.0.1:8767:8767`.
+  - Inside the container the server binds `0.0.0.0`, accepted over plain http by a new setting,
+    `TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1`. It requires `TOOLS_MCP_ALLOWED_HOST` to be loopback, so the Host
+    check still expects `127.0.0.1`.
+  - The image runs as `tools` (uid 1000, so files in the mounted workspace stay the user's), with the
+    tools' config and nuclei templates copied from root's home.
+  - `cap_drop: ALL` / `cap_add: NET_RAW`.
+  - Snag: `/usr/bin/nmap` is a shell wrapper, so a file capability on it does nothing. It goes on
+    `/usr/lib/nmap/nmap` (the wrapper adds `--privileged` for non-root users).
+  - A container with `cap_drop: ALL` can't `setcap` itself, so the capability was set in a temporary
+    `docker run -u root` container and committed from there.
+  - Verified from inside the container: the backend, Ollama and the host gateway are unreachable;
+    `nmap -sS` and naabu work as `tools`; 8Rack lists all 30 tools as installed.
+  - Lost: scanning a service on the host's 127.0.0.1. A local lab target now listens on all interfaces
+    and is scanned as `host.docker.internal`.
+- **M2.** A request without an `Origin` header passed `originCheck` by design, and anything on loopback
+  could send one. The user chose a Jupyter-style token link over requiring `Origin`, since curl can send
+  any `Origin`:
+  - Every `/api` request now needs `X-8Rack-Token`. The token is generated once into
+    `backend/data/api-token` (mode 600) and checked in constant time.
+  - `./start.sh` prints `http://localhost:5173/#token=...`. The frontend saves the fragment, strips it
+    from the address bar, and also catches it on `hashchange`. The first live check showed opening the
+    link in an already-open tab changed only the fragment and never ran the startup capture.
+  - The route-test harness sends a fixed test token.
+
+Tests: backend 832, frontend 290, tool server 60.

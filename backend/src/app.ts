@@ -19,6 +19,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { hostCheck } from "./middleware/hostCheck.js";
 import { originCheck } from "./middleware/originCheck.js";
 import { requireMission } from "./middleware/requireMission.js";
+import { requireApiToken } from "./middleware/requireApiToken.js";
 import { securityHeaders } from "./middleware/securityHeaders.js";
 
 /**
@@ -33,6 +34,8 @@ export function createApp(): Express {
   app.use(securityHeaders);
   app.use(originCheck);
   app.use(cors({ origin: env.corsOrigin }));
+  // After cors() so a preflight is answered; /health stays open for start.sh and monitoring.
+  app.use("/api", requireApiToken);
   app.use(express.json());
   // Express 5 leaves req.body undefined when nothing was parsed - every route's validation expects an
   // object, and a bodyless POST should get its 400, not a TypeError's 500.

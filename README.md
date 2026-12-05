@@ -180,6 +180,10 @@ Then, either run both dev servers with one command:
 ./start.sh
 ```
 
+It prints a link, `http://localhost:5173/#token=...`. Open that one, once per browser: the token in it
+lets the browser use the API, and the browser keeps it. Without it every request gets a 401. The token
+lives in `backend/data/api-token`; scripts send it as the `X-8Rack-Token` header.
+
 or start them separately:
 
 ```bash

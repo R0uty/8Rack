@@ -44,21 +44,34 @@ One way to get a scanning host on the same machine as 8Rack is a Kali container 
 this server installed in it, saved as an image and run with Docker Compose.
 
 1. Start a container from `kalilinux/kali-rolling`, mounting a host folder at `/workspace`.
-2. Install the tools (see "What it runs" below).
-3. Copy this directory to `/opt/8rack-tools` and install it there, as in "Run it". In its `.env`:
-   - set `TOOLS_WORKSPACE_ROOT` to a folder under `/workspace`, for example `/workspace/8rack`;
-   - keep `TOOLS_MCP_HOST=127.0.0.1`.
-4. Save the container as an image:
+2. Install the tools (see "What it runs" below) and `libcap2-bin`.
+3. Copy this directory to `/opt/8rack-tools` and install it there, as in "Run it". In its `.env`, set
+   `TOOLS_WORKSPACE_ROOT` to a folder under `/workspace`, for example `/workspace/8rack`.
+4. Add an unprivileged user and give it the tools' state, the server's `.env` and the workspace:
+
+   ```bash
+   useradd -u 1000 -U -m -d /home/tools -s /usr/sbin/nologin tools
+   cp -a /root/.config/{httpx,katana,nuclei,subfinder,ffuf} /home/tools/.config/   # whatever exists
+   cp -a /root/.local/nuclei-templates /home/tools/.local/
+   chown -R tools:tools /home/tools /workspace/8rack
+   chown tools:tools /opt/8rack-tools/.env && chmod 600 /opt/8rack-tools/.env
+   # Raw-socket scans (nmap -sS, naabu SYN) as that user. /usr/bin/nmap is a wrapper script;
+   # the capability goes on the real binary.
+   setcap cap_net_raw+eip /usr/lib/nmap/nmap
+   setcap cap_net_raw+eip /usr/bin/naabu
+   ```
+5. Save the container as an image:
 
    ```bash
    docker commit \
+     --change 'USER tools' --change 'ENV HOME=/home/tools' \
      --change 'WORKDIR /opt/8rack-tools' \
      --change 'CMD ["/opt/8rack-tools/.venv/bin/python", "-m", "tools_server"]' \
      <container> kali-ai:8rack-tools
    ```
 
-   The image then starts the server on its own.
-5. Run the image with a `docker-compose.yml` like this:
+   The image then starts the server on its own, as `tools`.
+6. Run the image with a `docker-compose.yml` like this:
 
 ```yaml
 services:
@@ -66,8 +79,18 @@ services:
     image: kali-ai:8rack-tools
     pull_policy: never        # built locally with docker commit, not in a registry
     container_name: kali-ai
-    network_mode: host        # the server binds 127.0.0.1:8767 on the host itself
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:8767:8767" # only on the host's loopback
+    environment:
+      TOOLS_MCP_HOST: 0.0.0.0
+      TOOLS_MCP_ALLOWED_HOST: 127.0.0.1
+      TOOLS_MCP_PUBLISHED_ON_LOOPBACK: "1"
+      NMAP_PRIVILEGED: "1"
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]        # for the file capabilities above
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./workspace:/workspace
 ```
@@ -78,13 +101,24 @@ in "Run it".
 **About this setup:**
 - **The token is in the image.** The `.env`, and so the token, is saved inside the image. Don't push
   the image to a registry.
-- **Host networking.** With host networking, plain `http` on loopback works and 8Rack accepts it.
-  Scans leave from this machine's own address.
-- **Changing the server or adding a tool.** After you change the server code or install a tool
-  inside the running container, `docker commit kali-ai kali-ai:8rack-tools` again. Otherwise the next
-  `docker compose up --force-recreate` brings back the old image. A container started with
-  `docker run` instead of Compose has to be removed before `docker compose up` can create one with the
-  same name.
+- **Its own network, not the host's.** The tools can't reach anything listening only on the host's
+  127.0.0.1 - 8Rack's API, Ollama, the RAG server. With host networking they could, and a
+  prompt-injected agent could read 8Rack's API through a tool that runs without approval. The cost: a
+  scan of `127.0.0.1` scans the container, and a lab target on this machine has to listen on all
+  interfaces and be scanned as `host.docker.internal`. Scans of real targets leave through Docker's NAT,
+  from this machine's address.
+- **`TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1`** lets the server bind the container's interface over plain
+  http, because Docker publishes the port only on the host's 127.0.0.1 and 8Rack connects to that. It
+  needs `TOOLS_MCP_ALLOWED_HOST=127.0.0.1`. Don't publish the port on any other address.
+- **Not root.** The server and every tool run as `tools`, with all capabilities dropped except
+  `NET_RAW`, which only nmap and naabu get (through file capabilities). Don't add
+  `no-new-privileges`: it turns file capabilities off.
+- **Changing the server or adding a tool.** `docker cp` the server code in, or `docker exec -u root`
+  to install a tool (the container has no capability to `setcap` or `chown`; do that in a temporary
+  `docker run -u root ... sleep` container from the image). Then `docker commit` again, with the
+  `--change` lines above, or the next `docker compose up --force-recreate` brings back the old image.
+  A container started with `docker run` instead of Compose has to be removed before `docker compose up`
+  can create one with the same name.
 
 ## HTTPS and a remote host
 

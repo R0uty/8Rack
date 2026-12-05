@@ -88,3 +88,27 @@ def test_is_loopback():
     assert is_loopback("::1")
     assert not is_loopback("0.0.0.0")
     assert not is_loopback("scan.example")
+
+
+def test_a_container_published_on_host_loopback_can_bind_all_interfaces(workspace: Path, tmp_path: Path):
+    environ = {
+        "TOOLS_MCP_TOKEN": TOKEN,
+        "TOOLS_WORKSPACE_ROOT": str(workspace),
+        "TOOLS_MCP_HOST": "0.0.0.0",
+        "TOOLS_MCP_ALLOWED_HOST": "127.0.0.1",
+        "TOOLS_MCP_PUBLISHED_ON_LOOPBACK": "1",
+    }
+    settings = load_settings(environ, env_file=tmp_path / "no.env")
+    assert settings.bind_host == "0.0.0.0"
+    assert settings.allowed_host == "127.0.0.1"
+
+
+def test_publishing_on_loopback_still_needs_a_loopback_allowed_host(workspace: Path, tmp_path: Path):
+    environ = {
+        "TOOLS_MCP_TOKEN": TOKEN,
+        "TOOLS_WORKSPACE_ROOT": str(workspace),
+        "TOOLS_MCP_HOST": "0.0.0.0",
+        "TOOLS_MCP_PUBLISHED_ON_LOOPBACK": "1",
+    }
+    with pytest.raises(ConfigError, match="TOOLS_MCP_ALLOWED_HOST"):
+        load_settings(environ, env_file=tmp_path / "no.env")

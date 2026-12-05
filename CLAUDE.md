@@ -32,7 +32,9 @@ is no root `package.json`.
 cd backend && cp .env.example .env && npm install
 cd frontend && npm install
 
-# Run both dev servers together (kills stale instances first, requires Ollama already running)
+# Run both dev servers together (kills stale instances first, requires Ollama already running).
+# It prints the link to open (http://localhost:5173/#token=...); curl needs
+# -H "X-8Rack-Token: $(cat backend/data/api-token)"
 ./start.sh
 
 # Or run them separately
@@ -83,8 +85,10 @@ backend/src/
 ├── services/           the real logic - see the list below
 ├── middleware/         errorHandler.ts - maps every domain Error subclass (services/errors.ts) to
 │                       an HTTP status + JSON body; every route's catch/next(err) funnels here.
-│                       hostCheck/originCheck block DNS rebinding and cross-site POSTs (no auth on
-│                       this app); requireMission 404s writes to a mission that doesn't exist
+│                       hostCheck/originCheck block DNS rebinding and cross-site POSTs (no accounts on
+│                       this app); requireApiToken refuses any /api request without X-8Rack-Token
+│                       (services/apiToken.ts, backend/data/api-token); requireMission 404s writes to
+│                       a mission that doesn't exist
 ├── types/              domain types - Agent, OllamaModel, ChatRequest/ChatResponseChunk, ExecutionRecord,
 │                       Finding, Mission, Asset, WorkOrder, MissionEvent, ScanProfile/ScanRun,
 │                       Report, RagSearchResult. Enum vocabularies are `as const` arrays here

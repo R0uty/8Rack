@@ -7,8 +7,8 @@ Whole-application penetration test of 8Rack at `main` d7cc7ab (after PRs #34 and
 
 All tests ran on this machine against these services. Nothing was sent to third-party hosts. No tool run was approved through 8Rack: the tool-server tests called the server's own `run_command` inside the container with harmless arguments, and the requests went only to 8Rack's own loopback services.
 
-**Status:** H1 and H2 were fixed the same day, on the branch `fix-scope-and-curl`. The fixes are described
-under each finding. M1, M2 and the Low items are open in `TODO.md`.
+**Status:** H1 and H2 were fixed the same day on the branch `fix-scope-and-curl`, and M1 and M2 on
+`fix-m1-m2`. Each fix is described under its finding. The Low items are open in `TODO.md`.
 
 ## Threat model
 
@@ -138,6 +138,16 @@ curl adds options every release, so a block list will keep missing new ones.
 **Fix:**
 - Require a per-run secret on state-changing routes. The backend can generate one at start and serve it to the frontend through the Vite proxy or an HttpOnly cookie, and the frontend sends it as a header. Or require `Origin` on every non-GET request.
 - Fixing M1 also takes the tool server off this loopback.
+
+**Status (M1 and M2): fixed.**
+- **M1.** The container now has its own Docker network, with 8767 published only on 127.0.0.1. It runs as
+  the unprivileged `tools` user, with every capability dropped except `NET_RAW`. nmap and naabu keep SYN
+  scans through a `cap_net_raw` file capability. From inside the container, 8Rack's API, Ollama and the
+  host gateway are all unreachable. The server binds `0.0.0.0` inside the container with
+  `TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1`.
+- **M2.** Every `/api` request, reads included, needs the `X-8Rack-Token` header
+  (`middleware/requireApiToken.ts`). The token is kept in `backend/data/api-token` (mode 600). The
+  browser gets it from the `#token=` link that `./start.sh` prints. `/health` stays open.
 
 ### Low
 

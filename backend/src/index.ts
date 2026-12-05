@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { env } from "./config/env.js";
 import { createApp } from "./app.js";
+import { API_TOKEN_FILE, loadOrCreateApiToken } from "./services/apiToken.js";
 import { loadAgents } from "./services/agentManager.js";
 import { abortAllExecutions, loadExecutionsFromDisk } from "./services/toolManager.js";
 import { loadTasksFromDisk } from "./services/orchestrator.js";
@@ -22,6 +23,10 @@ import { registerScanProfile } from "./extensions/scannerRegistry.js";
 import { builtinScanProfiles } from "./scanners/builtins.js";
 
 for (const profile of builtinScanProfiles) registerScanProfile(profile);
+
+// Before listening: until the token is loaded every /api request is refused.
+await loadOrCreateApiToken();
+console.log(`Access token in ${API_TOKEN_FILE} - open 8Rack through the link ./start.sh prints.`);
 
 const app = createApp();
 
