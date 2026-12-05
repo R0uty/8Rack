@@ -17,6 +17,7 @@ import {
   TooManyConcurrentExecutionsError,
 } from "./errors.js";
 import type { ExecutionRecord, ExecutionResult, ToolRequestBody } from "../types/execution.js";
+import { toolNamesWhere } from "./toolProfiles.js";
 
 const executions = new Map<string, ExecutionRecord>();
 const runningControllers = new Map<string, AbortController>();
@@ -246,11 +247,11 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
  * `notes.example.org.txt` read as an out-of-scope host. This is 8Rack's list, not anything a server
  * claims - a server could still name another tool "grep", but the server is one the operator configured.
  * Every other tool reaches targets over the network, so it always gets the full scope check. */
-export const WORKSPACE_TOOL_NAMES: ReadonlySet<string> = new Set(["read_file", "write_file", "list_directory", "search_files", "grep"]);
+export const WORKSPACE_TOOL_NAMES: ReadonlySet<string> = toolNamesWhere((p) => p.kind === "workspace");
 /** Tools whose arguments are mostly hosts to contact - checked strictly even when a human approves them,
  * because a bare "localhost:3001" or "@ns.evil.gg" on an approval card reads like a harmless argument. */
-export const HOST_ARGUMENT_TOOL_NAMES: ReadonlySet<string> = new Set(["curl", "http_request", "dig", "nslookup", "whois"]);
-const STDIN_TOOL_NAMES = new Set(["write_file"]);
+export const HOST_ARGUMENT_TOOL_NAMES: ReadonlySet<string> = toolNamesWhere((p) => p.hostArguments === true);
+const STDIN_TOOL_NAMES = toolNamesWhere((p) => p.stdin === true);
 const STDIN_MARKER = / \(stdin: \d+ bytes\)$/;
 
 /**

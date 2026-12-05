@@ -4,6 +4,7 @@ import { loadAgents } from "./agentManager.js";
 import { listScanProfiles } from "../extensions/scannerRegistry.js";
 import { refreshServers } from "./mcpClient.js";
 import type { McpServerStatus } from "../types/mcp.js";
+import { toolNamesWhere, toolProfile } from "./toolProfiles.js";
 
 export type SetupItemState = "ok" | "missing" | "warning";
 
@@ -26,23 +27,14 @@ export interface SetupStatus {
   ready: boolean;
 }
 
-/** How to install a tool on a Kali scanning host (mcp-servers/tools). Most are one apt package with the
- * tool's own name; these are the exceptions. */
-const SCANNING_HOST_INSTALL: Record<string, string> = {
-  gau: "sudo apt install getallurls && sudo ln -s /usr/bin/getallurls /usr/local/bin/gau",
-  waybackurls: "go install github.com/tomnomnom/waybackurls@latest   # with ~/go/bin on PATH",
-  httpx: "sudo apt install httpx-toolkit && sudo ln -s /usr/bin/httpx-toolkit /usr/local/bin/httpx",
-  http_request: "sudo apt install curl",
-  dig: "sudo apt install dnsutils",
-  nslookup: "sudo apt install dnsutils",
-};
-
 /** Tools the Factory Director's seeded objectives tell agents to use (factoryDirector.ts), beside
- * the ones the scan profiles run. */
-const DIRECTOR_TOOLS = ["nmap", "http_request"];
+ * the ones the scan profiles run: `directorUses` in toolProfiles.ts. */
+const DIRECTOR_TOOLS = toolNamesWhere((p) => p.directorUses === true);
 
+/** How to install a tool on a Kali scanning host (mcp-servers/tools): its profile's hint, or one apt
+ * package with the tool's own name. */
 function scanningHostInstall(tool: string): string {
-  return SCANNING_HOST_INSTALL[tool] ?? `sudo apt install ${tool}`;
+  return toolProfile(tool).install ?? `sudo apt install ${tool}`;
 }
 
 /** One item per tool server, plus one per enabled tool it doesn't have installed. A disabled tool is

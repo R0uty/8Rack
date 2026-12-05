@@ -198,4 +198,7 @@ already exist.
 
 **Wordlists** have to be inside `TOOLS_WORKSPACE_ROOT`, for example `wordlists/common.txt`. A
 symlink out of it is refused like any other path outside, so copy the lists in rather than linking
-to `/usr/share/wordlists`.
+to `/usr/share/wordlists`. On Kali, `apt install dirb seclists` and copy what you need, e.g.
+`/usr/share/seclists/Discovery/Web-Content/common.txt` to `wordlists/common.txt` and
+`Discovery/DNS/subdomains-top1million-5000.txt` to `wordlists/subdomains.txt` (the names the tool
+hints use).

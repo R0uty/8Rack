@@ -7,6 +7,7 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { env } from "../config/env.js";
 import { ExecToolNotFoundError, McpRequestError } from "./errors.js";
 import type { McpServerStatus, McpToolInfo } from "../types/mcp.js";
+import { toolNamesWhere } from "./toolProfiles.js";
 
 /**
  * 8Rack as an MCP client (see "Knowledge base and MCP" in DEVELOPMENT.md):
@@ -334,11 +335,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TOOL_OVERRIDES_FILE = path.resolve(__dirname, "../../data/mcp/tool-overrides.json");
 
 /** Tools that run without a human's approval unless a human says otherwise, by their name on the
- * server: passive lookups and read-only workspace tools. Every other tool asks first by default. */
-export const NO_APPROVAL_BY_DEFAULT: ReadonlySet<string> = new Set([
-  "dig", "whois", "nslookup", "subfinder", "dnsx", "gau", "waybackurls", "httpx", "whatweb", "wafw00f", "sslscan",
-  "http_request", "read_file", "list_directory", "search_files", "grep",
-]);
+ * server: passive lookups and read-only workspace tools (`approvalByDefault` in toolProfiles.ts).
+ * Every other tool, an unprofiled one included, asks first by default. */
+export const NO_APPROVAL_BY_DEFAULT: ReadonlySet<string> = toolNamesWhere((p) => !p.approvalByDefault);
 
 interface ToolOverride {
   enabled?: boolean;

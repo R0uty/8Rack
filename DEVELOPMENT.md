@@ -71,7 +71,7 @@ in control of what runs and against what.
   that calls the tool server. Each tool has an approval switch (added 2026-12-05, see "Knowledge base
   and MCP"):
   - **Off by default** for passive lookups and read-only workspace tools
-    (`mcpClient.ts#NO_APPROVAL_BY_DEFAULT`: dig, whois, nslookup, subfinder, dnsx, gau, waybackurls,
+    (`approvalByDefault: false` in `toolProfiles.ts`, read as `mcpClient.ts#NO_APPROVAL_BY_DEFAULT`: dig, whois, nslookup, subfinder, dnsx, gau, waybackurls,
     httpx, whatweb, wafw00f, sslscan, http_request, read_file, list_directory, search_files, grep);
     **on** for everything else.
   - With it off, the Orchestrator confirms the run itself (`orchestrator.ts#runWithoutAsking`) and
@@ -101,13 +101,13 @@ in control of what runs and against what.
   `scopeMatcher.ts`). Targets are pulled out of the arguments: hosts, IPs, CIDRs and URLs, with the
   mission's own TLDs recognized, trailing dots trimmed, and IPv4-mapped IPv6 compared as IPv4. The
   default reading only trusts a fixed list of TLDs, so dotted file names in a scanner's arguments aren't
-  taken for hosts. A tool that runs without approval, and the host-lookup tools (`HOST_ARGUMENT_TOOL_NAMES`:
+  taken for hosts. A tool that runs without approval, and the host-lookup tools (`hostArguments` in `toolProfiles.ts`:
   curl, http_request, dig, nslookup, whois), get the strict reading as well
   (`scopeMatcher.ts#extractHostArguments`): every whole argument shaped like a host is one, whatever its
   TLD - `localhost`, `evil.gg`, dig's `@ns.evil.gg`, curl's bare `host:port/path` and a decimal IPv4
   with a port. Before this (audit of 2026-12-05, H1), a no-approval http_request reached 8Rack's own
   API on a mission scoped to `example.com`. A target outside scope gets a 403 and a `scope_blocked` activity event. A command with no identifiable target is
-  refused under a scope allowlist, unless the tool's name on the server is in `WORKSPACE_TOOL_NAMES`
+  refused under a scope allowlist, unless the tool's profile is `kind: "workspace"`
   (read_file, write_file, list_directory, search_files, grep: they only touch the tool server's
   workspace). That list is 8Rack's, not the server's. **Ports and paths in scope
   entries are not enforced.** Only the host is, and the mission editor says so on each such line.
@@ -157,6 +157,13 @@ in control of what runs and against what.
 
 ## The orchestrator (one agent's tool loop)
 
+- **Where the code is.** `orchestrator.ts` is the task lifecycle: create, advance, resume, guide,
+  cancel, persistence, and the dispatch of each tool request. What it calls is in `orchestrator/`:
+  `toolRequestParser.ts` (reading calls out of a reply), `toolsPreamble.ts`, `loopGuards.ts` (every
+  guard below that refuses or answers a repeat; each takes the task or mission it checks and keeps no
+  state), `transcript.ts` (size limits on tool results), `toolNames.ts`, `types.ts`, and one file per
+  pseudo-tool in `pseudoTools/`. Only `orchestrator.ts` holds task state. `orchestrator.ts` re-exports
+  the functions other modules and tests use, so they import from one place.
 - **Tool calls are plain text.** The tools preamble (`buildToolsPreamble`, appended to the agent's
   system prompt as one system message) lists the tools that are enabled, installed and allowed for this
   agent. It asks for `{"tool": "<id>", "arguments": [...]}` on its own. `parseToolRequests` takes every
@@ -233,7 +240,7 @@ in control of what runs and against what.
   (tool and arguments) as a successful run in this mission from the last 24 hours, it gets that
   run's recorded output, marked `reused`. Nothing runs, so there's no approval card. A second repeat
   in the same task gets a short reminder instead of the output again. This applies only to the
-  read-only scanners, by their name on the tool server (`REUSABLE_RUN_TOOL_NAMES`: nmap, httpx, ffuf,
+  read-only scanners, by their name on the tool server (`reusableRuns` in `toolProfiles.ts`: nmap, httpx, ffuf,
   katana, nuclei, subfinder, whois, dig, nslookup, nikto, wpscan, naabu, dnsx, gau, waybackurls,
   whatweb, wafw00f, feroxbuster, gobuster, arjun and sslscan). It doesn't apply to curl, `http_request`
   or the workspace tools, whose output can depend on state that changes between runs, or which change
@@ -244,8 +251,8 @@ in control of what runs and against what.
   - Reused runs are kept in `OrchestratorTask.reusedExecutionIds`, and a validator's verdict can rest
     on them.
   - Any change to the arguments, such as a single port, is a new request and goes to a human.
-- **Fetches repeated within one task** (`findSameTaskFetch`). An identical `http_request` or `curl`
-  request that already succeeded in the same task gets that run's output back, marked
+- **Fetches repeated within one task** (`findSameTaskFetch`, `sameTaskFetch` in `toolProfiles.ts`). An
+  identical `http_request` or `curl` request, matched by its name on the tool server, that already succeeded in the same task gets that run's output back, marked
   `repeatOfFetch`. Nothing is fetched again and there's no approval card. The first repeat carries the
   output again, because the context budget may have shortened the original; later repeats get a short
   reminder.
@@ -335,7 +342,7 @@ in control of what runs and against what.
   against parser ones, so duplicates under different names happen (`TODO.md`).
 - **Validation:** a verdict (`confirmed` / `false_positive` / `duplicate`) stores
   `validationExecutionIds`: the completed real runs in that task, plus any earlier run reused for it.
-  An agent's `confirmed` is refused while that list is empty (`orchestrator.ts#runValidateFinding`):
+  An agent's `confirmed` is refused while that list is empty (`orchestrator/pseudoTools/validateFinding.ts#runValidateFinding`):
   small models confirmed from a finding's own text, and a confirmation is what puts a finding in a
   report as real. The refusal tells the agent to run a check first or refute the finding instead.
   `false_positive` and `duplicate` are still accepted without a run, and show "Unverified". A human
@@ -370,7 +377,7 @@ in control of what runs and against what.
   Oldest first, a confirmed finding is left out when one already taken is at the same place
   (`sameLocationAs`) and has the same severity. Without this, a pair the validator didn't settle as a
   duplicate would be reported twice. A finding at the same place with a different severity stays, since it
-  is more likely a different issue. This is the same rule as `orchestrator.ts#duplicateSeverityRefusal`.
+  is more likely a different issue. This is the same rule as `orchestrator/pseudoTools/validateFinding.ts#duplicateSeverityRefusal`.
   The dashboard says how many it left out, and a human can still select them on the Findings page.
 - The prompt states each finding's status and asks for conditional wording when it isn't confirmed.
 - **The prose is checked against the findings** (`reportProseCheck.ts#checkProse`, deterministic, no
@@ -486,10 +493,17 @@ in control of what runs and against what.
   under the tool's own name (`nmap`), not its catalog id. Output isn't streamed; only the final result
   lands. A request for an id no server offers is refused (`ExecToolNotFoundError`), naming the
   `<server>.<tool>` id when the bare name matches one.
-- **Scope applies in full**, at request and at confirm time, except for the workspace tools named in
-  `toolManager.ts#WORKSPACE_TOOL_NAMES` (read_file, write_file, list_directory, search_files, grep).
+- **Scope applies in full**, at request and at confirm time, except for the workspace tools (`kind: "workspace"` in `toolProfiles.ts`: read_file, write_file, list_directory, search_files, grep).
   They only touch the tool server's workspace, so a filename like `notes.example.org.txt` would
   otherwise read as an out-of-scope host. The list is 8Rack's config, never the server's word.
+- **What 8Rack believes about each tool is in one place**: `toolProfiles.ts`, one `ToolProfile` per
+  name on the tool server (`docs/adr/001-tool-profiles.md`). It holds the approval default, `kind`
+  (network or workspace), host arguments, stdin, reusable runs, same-task fetch, whether the Director
+  relies on it, and the install hint. Every name-based decision reads it, through `toolProfile(name)` or
+  `toolNamesWhere(...)`. A tool with no profile asks first, gets the full scope check and is never
+  reused. Adding a tool to the server means a catalog entry in `catalog.py` and a profile here;
+  `toolProfiles.test.ts` fails, naming the tool, when one is missing. It's 8Rack's list on purpose: a
+  server reports names, never how strictly its tools should be checked.
 - **Discovered tools start disabled.** `mcpClient.ts` keeps a registry of callable tools, rebuilt from
   the online servers on every check, and two persisted switches per tool: enabled, and
   `requiresApproval` (see "Safety model" for its defaults). They're stored as
@@ -510,7 +524,7 @@ in control of what runs and against what.
 - **The setup checklist checks the tool servers** (`setupCheck.ts`, re-checking the servers on each
   `GET /api/setup`). Each tool server gets a row (online, or why not), plus one row per enabled tool it
   lacks with a Kali install command, plus one per tool the scan profiles or the Factory Director's
-  objectives need (`DIRECTOR_TOOLS`: nmap, http_request) that no online server runs enabled: "enable it
+  objectives need (`directorUses` in `toolProfiles.ts`: nmap, http_request) that no online server runs enabled: "enable it
   in Tools → MCP servers", or an install command. With no tool server online only the server's own
   row shows; with none configured, one row says to set `MCP_SERVERS`.
 - **Two timeouts:** `MCP_REQUEST_TIMEOUT_MS` bounds discovery and the knowledge-base calls,
@@ -594,7 +608,7 @@ in control of what runs and against what.
   - `asked_user`: a plain reply that ends in a question;
   - `written_record`, `claimed_result`, `malformed_call` or `plain_text`.
 
-  When a real task would send the reply back (`orchestrator.ts#recordingCorrectionNote`), the same note
+  When a real task would send the reply back (`orchestrator/loopGuards.ts#recordingCorrectionNote`), the same note
   is sent and the next reply is classified too ("after note"). Per scenario and model it prints the
   share of replies that are on task, on task after the note, well-formed, and the call alone, plus a
   count of each failure. Small samples vary from run to run, so compare a few runs before reading much
@@ -628,9 +642,14 @@ in control of what runs and against what.
   `/usr/bin/nmap` wrapper passes `--privileged` to a non-root user; `NMAP_PRIVILEGED=1` is set too), and
   naabu's on `/usr/bin/naabu`. Kali packages ProjectDiscovery's httpx as `httpx-toolkit`; link it
   as `/usr/local/bin/httpx` so it wins over the Python `httpx`. The server's workspace is the only one
-  tools see; agents ask for wordlists by a relative path (`wordlists/common.txt`), so copy them in:
-  `docker cp backend/workspace/wordlists kali-ai:/workspace/8rack/`. Without that, ffuf fails on a
-  missing file. `backend/workspace` (`WORKSPACE_ROOT`) is now only what the built-in knowledge-base
+  tools see; agents ask for wordlists by a relative path (`wordlists/common.txt`), so the lists live
+  in it (`/home/yan/DockerCompose/workspace/8rack/wordlists/` on this machine, owned by uid 1000). Since
+  2026-12-05 `common.txt` is SecLists' `Discovery/Web-Content/common.txt` (4,751 entries; the old 74-line
+  list is `common-small.txt`), `subdomains.txt` is SecLists' top 5,000 subdomains, `dirb/` has dirb's
+  lists and `seclists/` a chosen subset (Web-Content raft lists and parameter names, DNS up to 100k,
+  usernames, passwords). Both packages were installed in a throwaway root container and copied out;
+  the image itself doesn't carry them. Agents are only shown `wordlists/common.txt`, which is why that
+  file is the good default. Without the folder, ffuf fails on a missing file. `backend/workspace` (`WORKSPACE_ROOT`) is now only what the built-in knowledge-base
   index reads. The tools preamble tells the agent that tool paths are on the scanning host, relative
   to that server's workspace, and that absolute paths are refused.
 - From the Kali container, nothing on this machine's loopback is reachable - not the backend, Vite or

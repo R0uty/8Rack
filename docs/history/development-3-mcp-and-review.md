@@ -1588,3 +1588,67 @@ Tests: backend 832, frontend 290, tool server 60.
   - It covers finding titles and descriptions too: `create_finding` text comes from an agent as well.
 
 Tests: backend 836.
+
+## One tool-profile registry (2026-12-05)
+
+Architecture review, step 1 (`docs/adr/001-tool-profiles.md`). What 8Rack believed about a tool was
+decided by its name in eight hard-coded lists in five files (`NO_APPROVAL_BY_DEFAULT`,
+`WORKSPACE_TOOL_NAMES`, `HOST_ARGUMENT_TOOL_NAMES`, `STDIN_TOOL_NAMES`, `REUSABLE_RUN_TOOL_NAMES`,
+`SAME_TASK_FETCH_TOOL_IDS`, `DIRECTOR_TOOLS`, a copy of the workspace list in `toolCallCompliance.ts`),
+plus the install hints in `setupCheck.ts`. Adding a tool meant remembering each.
+
+- `services/toolProfiles.ts` now holds one `ToolProfile` per tool, and every one of those lists is
+  derived from it (`toolNamesWhere`), the install hints through `toolProfile(name).install`.
+- `toolProfiles.test.ts` checks the profiles against the ids in the tool server's `catalog.py`, both
+  ways, and checks that each derived set equals the list it replaced, so the move changed no behaviour.
+- **One bug fixed on the way.** `SAME_TASK_FETCH_TOOL_IDS` held bare names (`http_request`), but since
+  every tool moved to the tool server `findSameTaskFetch` compared it with the full id
+  (`tools.http_request`). The same-task fetch reuse never applied, so every repeated fetch went back to
+  a human. It now matches the name on the server; a test with the real id failed first.
+- The server's own MCP metadata was considered as the source instead and rejected: a misconfigured
+  server could mark its own tools workspace-only or approval-free.
+
+## Wordlists on the Kali tool server, for a HackTheBox test (2026-12-05)
+
+Getting ready for an easy HackTheBox machine. The tool server's workspace had one 74-line
+`wordlists/common.txt` and no `subdomains.txt` (which the dnsx hint names), so directory and vhost
+fuzzing would find little. dirb and seclists were installed in a throwaway root container from the
+`kali-ai:8rack-tools` image, and a subset copied into the workspace (2.9 MB): dirb's lists, SecLists'
+Web-Content (common, raft small/medium, quickhits, parameter names, API endpoints), DNS (5k/20k/100k),
+a username shortlist and 10k common passwords. `common.txt` is now SecLists' (4,751 entries), because
+agents are only ever shown that name; the old list is `common-small.txt`.
+
+Checked at the same time:
+
+- **Scope:** `10.129.0.0/16`, `soccer.htb` and `*.soccer.htb` put an nmap IP, a `.htb` URL, a subdomain
+  and an `IP:port` URL in scope, and another `.htb` name out of scope.
+- **Network:** Docker's networks (172.17/16, 172.19/16) don't overlap HTB's 10.10/10.129 ranges. With
+  the VPN on the host, the container's traffic goes out through Docker's NAT.
+- **Not handled by 8Rack:** a machine's `<name>.htb` doesn't resolve in the container; it needs an
+  `extra_hosts` entry in the compose file per machine. 8Rack stops at validated findings and a report;
+  it doesn't exploit or collect flags.
+
+## orchestrator.ts split into orchestrator/ (2026-12-05)
+
+Architecture review, step 2. `orchestrator.ts` was 2,014 lines: the task lifecycle, the reply
+parser, the tools preamble, six pseudo-tools and the loop guards in one file. It's now 778 lines of
+lifecycle and dispatch, and the rest is in `services/orchestrator/`:
+
+| File | Lines | Holds |
+| --- | --- | --- |
+| `toolRequestParser.ts` | 132 | `parseToolRequests`, `claimsToolResult`, `writtenRecordIn` |
+| `toolsPreamble.ts` | 198 | `buildToolsPreamble` and the mission context lines |
+| `loopGuards.ts` | 240 | recording corrections, repeat refusals, `findReusableRun`, `findSameTaskFetch` |
+| `transcript.ts` | 53 | size limits on what a tool result adds to the transcript |
+| `toolNames.ts`, `types.ts` | 86, 61 | the pseudo-tool names and the task types |
+| `pseudoTools/*.ts` | 52-213 | knowledge base, findings, assets, validate_finding, CVEs, shared helpers |
+
+- **No behaviour change.** It was a mechanical move: each top-level declaration went with its doc
+  comment, and every code line of the old file was checked to be in exactly one new file. The 847
+  backend tests pass unchanged. `orchestrator.ts` re-exports what other modules and tests import,
+  so no importer changed.
+- **No shared state outside the lifecycle.** None of the moved code reads the task map or the run
+  timers. Each guard and pseudo-tool takes the task or mission it needs.
+- **`sendsDataOrChangesMethod` stays.** The plan was to drop it once curl's profile said what it
+  needs, but a profile can't express it: curl's GET can be answered from an earlier run in the
+  task, and its POST can't. The check is per request, so it belongs with the guard.

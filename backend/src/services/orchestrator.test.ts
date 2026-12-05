@@ -2496,6 +2496,19 @@ describe("repeat of a fetch in the same task", () => {
     expect(repeats[1].note).toMatch(/not fetched again/);
   });
 
+  it("matches a tool-server fetch by its <server>.<tool> id", () => {
+    const done = page({ toolId: "tools.http_request", mcp: { serverId: "tools", toolName: "http_request" } });
+    const task = { toolExecutionIds: [done.id] } as OrchestratorTask;
+    mockGetExecution.mockImplementation((id) => (id === done.id ? done : undefined));
+    mockGetMcpTool.mockImplementation((id) =>
+      id === "tools.http_request"
+        ? { id, serverId: "tools", toolName: "http_request", description: "", enabled: true, requiresApproval: false }
+        : undefined,
+    );
+
+    expect(findSameTaskFetch(task, "tools.http_request", URL_ARGS)?.id).toBe(done.id);
+  });
+
   it("only matches a successful read-only request in this task", () => {
     const done = page();
     const failed = page({ id: randomUUID(), arguments: ["http://127.0.0.2:8080/slow"], result: { ...done.result!, success: false, timedOut: true } });
