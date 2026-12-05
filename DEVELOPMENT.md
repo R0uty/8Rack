@@ -68,8 +68,11 @@ in control of what runs and against what.
   - With it off, the Orchestrator confirms the run itself (`orchestrator.ts#runWithoutAsking`) and
     carries on with the result. The record still comes from `requestExecution`, so scope, argument and
     privilege checks run, and `confirmExecution` checks scope again. A run that can't start (the
-    concurrency cap) stays pending for a human.
-  - Each such run is logged as a `tool_auto_approved` activity event ("no approval" in the timeline).
+    concurrency cap), or whose scope check only warned instead of passing (mission not loadable, or no
+    target under no allowlist; `confirmExecution`'s `refuseScopeWarning`), stays pending for a human.
+    The continuation runs inside the same step, so its time and tool calls count toward the task's caps.
+  - Each such run is logged as a `tool_auto_approved` activity event ("no approval" in the timeline),
+    once it has started.
   - The cost: a model following injected text can run those tools without a human seeing the request
     first. Scope is what still holds them to the mission's targets.
 

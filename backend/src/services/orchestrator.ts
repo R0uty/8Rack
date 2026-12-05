@@ -1716,19 +1716,29 @@ async function runWithoutAsking(
   onChunk?: ChunkListener,
   signal?: AbortSignal,
 ): Promise<OrchestratorTask> {
-  await logActivity(task.missionId, "tool_auto_approved", `Ran ${record.toolId} without asking: ${record.resolvedCommand}`, {
-    executionId: record.id,
-    tool: record.toolId,
-  }).catch((err) => console.error("[orchestrator] activity log failed:", err));
+  // A scope check that only warned (the mission couldn't be loaded, or no target and no allowlist) is
+  // for a human to read before anything runs.
+  if (record.scopeWarning) return task;
+  let execution: ExecutionRecord;
   try {
-    await confirmExecution(record.id);
+    execution = await confirmExecution(record.id, undefined, undefined, { refuseScopeWarning: true });
   } catch (err) {
     console.warn(`[orchestrator] ${record.toolId} runs without asking, but couldn't start - left for a human:`, err);
     return task;
   }
+  await logActivity(task.missionId, "tool_auto_approved", `Ran ${record.toolId} without asking: ${record.resolvedCommand}`, {
+    executionId: record.id,
+    tool: record.toolId,
+  }).catch((err) => console.error("[orchestrator] activity log failed:", err));
   // A cancel that landed while the tool ran has already settled the task.
   if (task.status !== "waiting_confirmation" || task.pendingExecutionId !== record.id) return task;
-  return resumeTask(task.id, onChunk, signal);
+  if (!applyExecutionResult(task, getExecution(record.id) ?? execution)) return task;
+  // Continue inside the same step (this is already under advanceTask), so the time spent counts
+  // toward the task's time cap and the tool-call cap check in advance() still applies.
+  task.pendingExecutionId = undefined;
+  task.status = "running";
+  touch(task);
+  return advance(task, onChunk, signal);
 }
 
 export async function createTask(
@@ -1824,22 +1834,12 @@ function truncateParsedOutputForTranscript(parsedOutput: unknown): unknown {
  * the existing POST /api/tools/executions/:id/confirm|reject endpoints. Feeds the outcome back to
  * the agent as a tool-role message and continues the loop.
  */
-export async function resumeTask(id: string, onChunk?: ChunkListener, signal?: AbortSignal): Promise<OrchestratorTask> {
-  const task = tasks.get(id);
-  if (!task) throw new TaskNotFoundError(id);
-  if (task.status !== "waiting_confirmation" || !task.pendingExecutionId) {
-    throw new InvalidTaskStateError(`Task "${id}" is not waiting on a tool confirmation (status: ${task.status})`);
-  }
-
-  const execution = getExecution(task.pendingExecutionId);
-  if (!execution) throw new InvalidTaskStateError(`Pending execution "${task.pendingExecutionId}" is missing`);
-  if (execution.status === "pending_confirmation" || execution.status === "running") {
-    throw new InvalidTaskStateError(
-      `Execution "${execution.id}" hasn't been confirmed or rejected yet (status: ${execution.status}) - ` +
-        "call POST /api/tools/executions/:id/confirm or /reject first",
-    );
-  }
-
+/**
+ * Feeds a settled execution's result into the task's transcript. Returns false when the task should
+ * stop here for guidance (a failed or forcibly-cancelled run), true when it should carry on; the
+ * caller then clears the pending execution and advances.
+ */
+function applyExecutionResult(task: OrchestratorTask, execution: ExecutionRecord): boolean {
   const resultMessage: ChatMessage =
     execution.status === "rejected"
       ? { role: "tool", content: JSON.stringify({ rejected: true, message: "The user rejected this tool execution." }) }
@@ -1868,6 +1868,28 @@ export async function resumeTask(id: string, onChunk?: ChunkListener, signal?: A
   if (execution.status === "failed" || execution.status === "cancelled") {
     task.status = "waiting_guidance";
     touch(task);
+    return false;
+  }
+  return true;
+}
+
+export async function resumeTask(id: string, onChunk?: ChunkListener, signal?: AbortSignal): Promise<OrchestratorTask> {
+  const task = tasks.get(id);
+  if (!task) throw new TaskNotFoundError(id);
+  if (task.status !== "waiting_confirmation" || !task.pendingExecutionId) {
+    throw new InvalidTaskStateError(`Task "${id}" is not waiting on a tool confirmation (status: ${task.status})`);
+  }
+
+  const execution = getExecution(task.pendingExecutionId);
+  if (!execution) throw new InvalidTaskStateError(`Pending execution "${task.pendingExecutionId}" is missing`);
+  if (execution.status === "pending_confirmation" || execution.status === "running") {
+    throw new InvalidTaskStateError(
+      `Execution "${execution.id}" hasn't been confirmed or rejected yet (status: ${execution.status}) - ` +
+        "call POST /api/tools/executions/:id/confirm or /reject first",
+    );
+  }
+
+  if (!applyExecutionResult(task, execution)) {
     void persistTasks(task.missionId).catch((err) => console.error("[orchestrator] persist failed:", err));
     return task;
   }

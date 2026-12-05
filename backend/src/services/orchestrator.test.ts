@@ -2767,7 +2767,7 @@ describe("tools that run without asking", () => {
 
     const task = await createTask("test-agent", "objective", "proj-auto-1");
 
-    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id);
+    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id, undefined, undefined, { refuseScopeWarning: true });
     expect(task.status).toBe("completed");
     const toolMessage = task.messages.find((m) => m.role === "tool");
     expect(toolMessage && JSON.parse(toolMessage.content).stdout).toContain("93.184.216.34");
@@ -2836,4 +2836,69 @@ describe("tools that run without asking", () => {
     expect(mockCancelExecution).toHaveBeenCalledWith(record.id);
     expect(task.status).toBe("cancelled");
   });
+
+  it("counts a chain of runs without asking toward the task's time cap", async () => {
+    const original = env.maxOrchestratorTaskTimeMs;
+    env.maxOrchestratorTaskTimeMs = 100;
+    try {
+      let call = 0;
+      mockStreamAgentChat.mockImplementation(async function* (): AsyncGenerator<ChatResponseChunk> {
+        call++;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        yield { model: "m", created_at: "", message: { role: "assistant", content: `{"tool": "tools.dig", "arguments": ["host${call}.example.com"]}` }, done: true };
+      });
+      mockGetMcpTool.mockReturnValue(mcp("dig", false));
+      mockRequestExecution.mockImplementation(async (body) => fixtureExecution({ status: "pending_confirmation", toolId: body.tool, arguments: body.arguments }));
+      mockConfirmExecution.mockImplementation(async (id) => fixtureExecution({ id, status: "completed", toolId: "tools.dig" }));
+      mockGetExecution.mockImplementation((id) => fixtureExecution({ id, status: "completed", toolId: "tools.dig" }));
+
+      const task = await createTask("test-agent", "objective", "proj-auto-6");
+
+      expect(task.status).toBe("max_time_reached");
+      expect(call).toBeLessThan(6);
+    } finally {
+      env.maxOrchestratorTaskTimeMs = original;
+    }
+  });
+
+  it("leaves a request with a scope warning for a human", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["example.com"]}']));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    const record = fixtureExecution({
+      status: "pending_confirmation",
+      toolId: "tools.dig",
+      scopeWarning: "Mission scope could not be checked - the mission record could not be loaded.",
+    });
+    mockRequestExecution.mockResolvedValue(record);
+
+    const task = await createTask("test-agent", "objective", "proj-auto-7");
+
+    expect(mockConfirmExecution).not.toHaveBeenCalled();
+    expect(task.status).toBe("waiting_confirmation");
+  });
+
+  it("asks confirm to refuse a run whose scope check only warns", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["example.com"]}', "Done."]));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    const record = fixtureExecution({ status: "pending_confirmation", toolId: "tools.dig" });
+    mockRequestExecution.mockResolvedValue(record);
+    mockConfirmExecution.mockResolvedValue({ ...record, status: "completed" });
+    mockGetExecution.mockReturnValue({ ...record, status: "completed" });
+
+    await createTask("test-agent", "objective", "proj-auto-8");
+
+    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id, undefined, undefined, { refuseScopeWarning: true });
+  });
+
+  it("logs a run without asking only once it has started", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["example.com"]}']));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    mockRequestExecution.mockResolvedValue(fixtureExecution({ status: "pending_confirmation", toolId: "tools.dig" }));
+    mockConfirmExecution.mockRejectedValue(new Error("Too many executions running"));
+
+    await createTask("test-agent", "objective", "proj-auto-9");
+
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
 });
+

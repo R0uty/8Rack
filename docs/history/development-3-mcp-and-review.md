@@ -1429,9 +1429,14 @@ now has an approval switch beside its enable switch (Tools → MCP servers), sav
   `{"<id>": {"enabled", "requiresApproval"}}`; the old plain-boolean file still loads.
 - **How it runs:** `requestExecution` still creates the pending record, with its scope, argument and
   privilege checks. When the tool's switch is off, the Orchestrator confirms it itself
-  (`runWithoutAsking`), which checks scope again, then resumes the task with the result. A run that
-  can't start stays pending for a human; a cancel that lands while it runs isn't undone.
-- **Audit:** each such run is a `tool_auto_approved` activity event, labelled "no approval".
+  (`runWithoutAsking`), which checks scope again, then carries on with the result in the same step. A
+  run that can't start, or whose scope check only warned, stays pending for a human; a cancel that
+  lands while it runs isn't undone.
+- **Audit:** each such run is a `tool_auto_approved` activity event, labelled "no approval", written once
+  the run has started.
+- **Review fixes before merge:** the first version resumed through a second `advanceTask`, which reset the
+  task's run clock, so a chain of no-approval runs barely counted toward `MAX_ORCHESTRATOR_TASK_TIME_MS`;
+  it ran despite a scope warning; and it logged the event before the run started.
 - **What it gives up:** the per-run approval was the control against a model following text a target
   planted in tool output. For the no-approval tools, scope is now what limits that.
 
@@ -1440,5 +1445,5 @@ Live check: a throwaway mission scoped to `127.0.0.1`; a Recon Agent order asked
 output became a finding. A bare `localhost` in the arguments wasn't recognized as a target, so under a
 strict scope it was refused; that's the scope matcher's existing behaviour, not new.
 
-Tests: backend 820, frontend 289.
+Tests: backend 825, frontend 289.
 
