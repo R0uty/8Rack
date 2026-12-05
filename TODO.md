@@ -77,6 +77,13 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 - [ ] **Later, separately:** consider Ollama's native tool-calling for MCP tools instead of the
       plain-text convention.
 
+## Architecture (review of 2026-12-05)
+
+- [ ] **Step 3: move `toolCallCompliance.ts`** (a test harness, 577 lines) out of `services/` into
+      `cli/` or `test-utils/`.
+- [ ] **Later, if missions grow to tens of thousands of records:** load a mission's history when it's
+      first opened instead of all at startup.
+
 ## Engineering
 
 - [ ] **Route tests for the rest:** assets, reports, scans and agents, and findings beyond

@@ -110,7 +110,7 @@ Key files under `backend/src/services/`:
 | `ollama.ts` | The only place that talks to Ollama's REST API - chat streaming, embeddings, native tool-calling (`streamChatWithTools`) |
 | `agentManager.ts` / `chatService.ts` | Loads `backend/data/agents/*.json`, assembles a chat request from an agent's config. `agentManager.ts` caches the list after first load - a direct file edit needs `POST /api/agents/reload` (or a create/update/delete through the API) to take effect, it is *not* re-read on every request |
 | `toolManager.ts` | Human-confirmation-gated tool runs on the tool server (`runMcpRecord`), scope-checked, per-mission execution history. The tools themselves are listed and switched in `mcpClient.ts` |
-| `orchestrator.ts` | The autonomous tool-calling loop. Every Work Order runs on it underneath; its HTTP routes are read-only (tasks are started, guided and cancelled through their work order). Persists a task after every step |
+| `orchestrator.ts` + `orchestrator/` | The autonomous tool-calling loop. Every Work Order runs on it underneath; its HTTP routes are read-only (tasks are started, guided and cancelled through their work order). Persists a task after every step. `orchestrator.ts` is the task lifecycle and dispatch; `orchestrator/` holds the reply parser (`toolRequestParser.ts`), the tools preamble (`toolsPreamble.ts`), the loop guards (`loopGuards.ts`) and one file per pseudo-tool (`pseudoTools/`). `orchestrator.ts` re-exports what other modules use |
 | `contextBudget.ts` | Fits what each agent call sends into `num_ctx`: shortens older tool results (oldest first) when the transcript would overflow, calibrated from Ollama's `prompt_eval_count`. Used by `chatService.ts` |
 | `missionManager.ts` / `missionStore.ts` | The mission-scoping primitive everything else below is keyed on - see "Missions" below |
 | `assetManager.ts` | The Asset Inventory - a real, deduplicated store (`upsertAsset`) of everything discovered about a mission, with a parent/child relationship tree |
@@ -121,7 +121,8 @@ Key files under `backend/src/services/`:
 | `findingsManager.ts` / `cveLookup.ts` | The Findings Engine (parses tool output into structured, deduplicated findings) + on-demand NVD CVE correlation. Also owns the `validate_finding`-driven Finding Validation transition (`validateFinding`) |
 | `knowledgeBase.ts` | The one entry point for the knowledge base (Orchestrator's `search_knowledge_base`, `/api/rag/*`, startup) - routes to the RAG MCP server named by `MCP_RAG_SERVER`, or to `ragIndex.ts` when unset. No fallback to the local index when the server is down |
 | `ragIndex.ts` | The built-in knowledge-base indexer/search over `WORKSPACE_ROOT` - only reached through `knowledgeBase.ts` |
-| `mcpClient.ts` | 8Rack as an MCP client - connects to the servers in `MCP_SERVERS`, lists their tools (Tools → MCP servers), `callTool` for `knowledgeBase.ts`, and a registry of agent-callable tools (`<server>.<tool>`) with a persisted enable switch (discovered tools start disabled) and approval switch (`requiresApproval`; `NO_APPROVAL_BY_DEFAULT`), both in `backend/data/mcp/tool-overrides.json`. `callMcpTool` is reached only through `toolManager.ts#runMcpRecord`, behind the scope checks and, when the tool asks first, a human's approval. See "Knowledge base and MCP" in `DEVELOPMENT.md` |
+| `mcpClient.ts` | 8Rack as an MCP client - connects to the servers in `MCP_SERVERS`, lists their tools (Tools → MCP servers), `callTool` for `knowledgeBase.ts`, and a registry of agent-callable tools (`<server>.<tool>`) with a persisted enable switch (discovered tools start disabled) and approval switch (`requiresApproval`; defaults from `toolProfiles.ts`), both in `backend/data/mcp/tool-overrides.json`. `callMcpTool` is reached only through `toolManager.ts#runMcpRecord`, behind the scope checks and, when the tool asks first, a human's approval. See "Knowledge base and MCP" in `DEVELOPMENT.md` |
+| `toolProfiles.ts` | What 8Rack believes about each tool-server tool, by name: approval default, workspace or network, host arguments, stdin, reusable runs, same-task fetch, install hint. Every name-based decision reads it; a test checks it against the tool server's catalog (`docs/adr/001-tool-profiles.md`) |
 | `missionAttention.ts` | Everything on a mission waiting on a human (`GET /api/missions/:id/attention`): tool approvals with tool description/targets/agent text, running tools, orders needing a note, failed orders not yet retried. Feeds the dashboard's Needs-you queue |
 | `setupCheck.ts` | The first-run checklist (`GET /api/setup`): Ollama reachable, each enabled agent's model and the embedding model pulled, which recon tools are missing (with install commands) |
 | `scanRunner.ts` | Scan Profiles - deterministic (non-agent) chained tool runs |
@@ -199,7 +200,7 @@ the Agents view - there is no chat-session concept any more for an agent selecti
 ### Tool calling
 
 Agents call tools through one mechanism: the Orchestrator's plain-text tool-request convention
-(`services/orchestrator.ts#buildToolsPreamble`/`parseToolRequest`, `Agent.execTools`). The model
+(`services/orchestrator/toolsPreamble.ts#buildToolsPreamble`, `orchestrator/toolRequestParser.ts#parseToolRequest`, `Agent.execTools`). The model
 writes `{"tool": "...", "arguments": [...]}` in its reply; the Orchestrator parses it and drives
 real tools - the enabled tools on the tool server (`mcp-servers/tools/`), by their `<server>.<tool>` id,
 run through `toolManager.ts`'s approval and scope checks - *and* the pseudo-tools that record

@@ -327,7 +327,7 @@ export async function createFinding(missionId: string, input: FindingCreateInput
 /** Agent-tool path (see orchestrator.ts's create_finding pseudo-tool) - the task's headline ask for
  * this system: an agent can record a structured finding directly instead of only describing one in
  * plain text. Stamps `relatedAgents` with the creating agent, same dedup/upsert behavior as above. */
-/** `executionId`: the run whose output the finding's evidence quotes (orchestrator.ts#runCreateFinding). */
+/** `executionId`: the run whose output the finding's evidence quotes (orchestrator/pseudoTools/findings.ts#runCreateFinding). */
 export async function createAgentFinding(
   missionId: string,
   agentId: string,

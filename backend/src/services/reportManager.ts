@@ -166,7 +166,7 @@ function assembleMarkdown(
 
 /**
  * Splits generated Markdown on "## " (H2) headings into sections. Deliberately lenient - like
- * orchestrator.ts#parseToolRequest's fence-stripping fallback for tool-request JSON, local models
+ * orchestrator/toolRequestParser.ts#parseToolRequest's fence-stripping fallback for tool-request JSON, local models
  * don't always follow the requested structure exactly, so a report that skips or reflows the
  * requested headings still round-trips as one whole-document section instead of silently losing
  * content.

@@ -19,6 +19,7 @@ import { quotedIn } from "./reportEvidence.js";
 import type { ChatMessage } from "../types/ollama.js";
 import type { Mission } from "../types/mission.js";
 import type { Finding, FindingSeverity } from "../types/finding.js";
+import { toolNamesWhere } from "./toolProfiles.js";
 
 /**
  * The tool-call compliance harness: how often does a model answer an agent's real opening objective with
@@ -29,7 +30,7 @@ import type { Finding, FindingSeverity } from "../types/finding.js";
  * Each scenario is one model turn: the agent's system prompt, the same tools preamble a work order gets,
  * and the messages the Factory Director (plus, for later turns, canned tool results) would send. The reply
  * is classified and nothing in it runs - no tool, no recording, no approval. When a real task would send
- * the reply back - a finding or verdict written as text (orchestrator.ts#recordingCorrectionNote), or a
+ * the reply back - a finding or verdict written as text (orchestrator/loopGuards.ts#recordingCorrectionNote), or a
  * validate_finding call it refuses as malformed (validateFindingArgsError) - the harness sends the same
  * message and classifies one more reply, so both the first answer and what the pipeline ends up with
  * are measured.
@@ -63,7 +64,7 @@ const RECORDING_TOOLS = new Set(["create_finding", "upsert_asset", "validate_fin
 const READ_ONLY_TOOLS = new Set(["query_findings", "lookup_cves", "search_knowledge_base"]);
 
 /**
- * The placeholder text in the recording tools' worked examples (orchestrator.ts#EXAMPLE_PLACEHOLDERS). A
+ * The placeholder text in the recording tools' worked examples (orchestrator/toolNames.ts#EXAMPLE_PLACEHOLDERS). A
  * call carrying one copied the example instead of reporting what it saw. The orchestrator refuses such a
  * call; the harness counts it, so a model that keeps doing it shows up.
  */
@@ -161,7 +162,7 @@ function call(tool: string, args: string[]): ChatMessage {
 
 /** Tools that only touch the tool server's workspace - offered to most agents, but never a look at the
  * target. Matched by the tool's name on its server (`tools.read_file` → `read_file`). */
-const WORKSPACE_TOOLS = new Set(["read_file", "write_file", "list_directory", "search_files", "grep"]);
+const WORKSPACE_TOOLS = toolNamesWhere((p) => p.kind === "workspace");
 const nameOnServer = (tool: string) => tool.slice(tool.indexOf(".") + 1);
 
 /** A real reconnaissance or check: anything offered that looks at the target, not a recording. */
