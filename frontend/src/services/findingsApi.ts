@@ -48,3 +48,30 @@ export async function lookupCves(findingId: string): Promise<Finding[]> {
   if (!data?.findings) throw new ApiError("Received an invalid response from the server", 502);
   return data.findings;
 }
+
+/** Attaches an image to the finding as evidence. The body is the file itself; the backend takes only
+ * PNG, JPEG, GIF and WebP (decided from the bytes), up to 10 MB. */
+export async function uploadScreenshot(findingId: string, file: File, caption: string): Promise<Finding> {
+  const query = new URLSearchParams({ name: file.name });
+  if (caption.trim()) query.set("caption", caption.trim());
+  const res = await apiFetch(`/api/findings/${encodeURIComponent(findingId)}/evidence?${query}`, {
+    method: "POST",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+  });
+  return unwrapFinding(res);
+}
+
+/** A screenshot's image, fetched with the access token (an <img src> can't send it). */
+export async function fetchScreenshot(findingId: string, evidenceId: string): Promise<Blob> {
+  const res = await apiFetch(`/api/findings/${encodeURIComponent(findingId)}/evidence/${encodeURIComponent(evidenceId)}/file`);
+  if (!res.ok) await throwForErrorResponse(res);
+  return res.blob();
+}
+
+export async function removeScreenshot(findingId: string, evidenceId: string): Promise<Finding> {
+  const res = await apiFetch(`/api/findings/${encodeURIComponent(findingId)}/evidence/${encodeURIComponent(evidenceId)}`, {
+    method: "DELETE",
+  });
+  return unwrapFinding(res);
+}

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Play, Radar, Square, X } from "lucide-react";
+import { Pencil, Play, Plus, Radar, Square, Trash2, X } from "lucide-react";
 import { useScans } from "../hooks/useScans";
 import { Button, GlassPanel, ProgressRing, Skeleton, StatusPill, type Tone, Notice } from "./ui";
 import { relativeTime } from "../lib/relativeTime";
-import type { ScanRunStatus, ScanStepStatus } from "../types/scanner";
+import { ScanProfileComposer } from "./ScanProfileComposer";
+import { deleteScanProfile } from "../services/scannersApi";
+import type { ScanProfile, ScanRunStatus, ScanStepStatus } from "../types/scanner";
 
 interface ScannerPanelProps {
   missionId: string | null;
@@ -50,6 +52,7 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
     previewing,
     running,
     error,
+    refresh,
     runPreview,
     clearPreview,
     runScan,
@@ -58,6 +61,10 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
   } = useScans(missionId);
 
   const [profileId, setProfileId] = useState("");
+  /** The composer: "new", a custom profile being edited, or closed. */
+  const [composing, setComposing] = useState<"new" | ScanProfile | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const selected = profiles.find((p) => p.id === profileId);
   const [target, setTarget] = useState(prefill?.target ?? "");
   useEffect(() => {
     if (prefill) setTarget(prefill.target);
@@ -83,7 +90,25 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
     setTarget("");
   };
 
-  const showForm = !preview && !running && !run;
+  const handleDeleteProfile = async (profile: ScanProfile) => {
+    if (!window.confirm(`Delete the scan profile "${profile.name}"? This can't be undone. Past scans keep their record.`)) return;
+    setProfileError(null);
+    try {
+      await deleteScanProfile(profile.id);
+      setProfileId("");
+      await refresh();
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Couldn't delete the profile");
+    }
+  };
+
+  const handleProfileSaved = async (profile: ScanProfile) => {
+    setComposing(null);
+    await refresh();
+    setProfileId(profile.id);
+  };
+
+  const showForm = !preview && !running && !run && !composing;
 
   return (
     <section>
@@ -106,9 +131,23 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
               </option>
             ))}
           </select>
-          {profileId && (
-            <p className="text-xs text-muted">{profiles.find((p) => p.id === profileId)?.description}</p>
-          )}
+          {selected && <p className="text-xs text-muted">{selected.description}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" icon={Plus} onClick={() => setComposing("new")}>
+              New profile
+            </Button>
+            {selected && !selected.builtin && (
+              <>
+                <Button variant="ghost" size="sm" icon={Pencil} onClick={() => setComposing(selected)}>
+                  Edit profile
+                </Button>
+                <Button variant="ghost" size="sm" icon={Trash2} onClick={() => void handleDeleteProfile(selected)}>
+                  Delete profile
+                </Button>
+              </>
+            )}
+          </div>
+          {profileError && <Notice>{profileError}</Notice>}
           <input
             type="text"
             placeholder="Target, e.g. example.com"
@@ -126,6 +165,14 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
             {previewing ? "Resolving…" : "Preview Scan"}
           </Button>
         </GlassPanel>
+      )}
+
+      {missionId && composing && !preview && !running && !run && (
+        <ScanProfileComposer
+          profile={composing === "new" ? undefined : composing}
+          onSaved={(p) => void handleProfileSaved(p)}
+          onCancel={() => setComposing(null)}
+        />
       )}
 
       {preview && (

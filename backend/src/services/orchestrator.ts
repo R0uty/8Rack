@@ -769,6 +769,25 @@ export function cancelTask(id: string): OrchestratorTask {
   return task;
 }
 
+/**
+ * Rejects every request of this task still waiting for approval, whatever state the task is in.
+ * cancelTask covers the request it knows about (pendingExecutionId), but a cancelled work order left
+ * an nmap at pending_confirmation in the Needs-you queue (2026-12-05) - cancelTask refuses a task it
+ * reads as finished, and the request outlived it. Nothing has run, so rejecting is the right end.
+ */
+export function rejectPendingRequests(taskId: string): void {
+  const task = tasks.get(taskId);
+  if (!task) return;
+  for (const id of task.toolExecutionIds) {
+    if (getExecution(id)?.status !== "pending_confirmation") continue;
+    try {
+      rejectExecution(id);
+    } catch {
+      // Confirmed or rejected elsewhere since the read above - nothing left to do.
+    }
+  }
+}
+
 export function getTask(id: string): OrchestratorTask | undefined {
   return tasks.get(id);
 }

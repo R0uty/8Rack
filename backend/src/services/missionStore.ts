@@ -70,7 +70,7 @@ export async function readMissionJson<T>(id: string, filename: string): Promise<
 /** Writes via a temp file + rename so a crash mid-write leaves the previous complete file in place -
  * a truncated JSON file reads back as "no data" (readMissionJson above), and the next persist would
  * then permanently overwrite the mission's real history with that empty view. */
-export async function writeFileAtomic(filePath: string, content: string): Promise<void> {
+export async function writeFileAtomic(filePath: string, content: string | Buffer): Promise<void> {
   const tempPath = `${filePath}.${randomUUID()}.tmp`;
   try {
     await writeFile(tempPath, content);

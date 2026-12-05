@@ -14,6 +14,16 @@ export interface ScanProfile {
   description: string;
   icon: string;
   steps: ScanProfileStep[];
+  /** Shipped with 8Rack: can't be edited or deleted. */
+  builtin?: boolean;
+}
+
+/** What POST/PUT /api/scanners take for a custom profile. */
+export interface ScanProfileInput {
+  name: string;
+  description: string;
+  icon?: string;
+  steps: ScanProfileStep[];
 }
 
 export interface ScanStepRun {

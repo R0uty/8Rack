@@ -165,6 +165,17 @@ export class InvalidMissionIdError extends Error {
   }
 }
 
+/** A screenshot upload that isn't an accepted image (400), or a screenshot the finding doesn't have (404). */
+export class InvalidEvidenceError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 404 = 400,
+  ) {
+    super(message);
+    this.name = "InvalidEvidenceError";
+  }
+}
+
 export class FindingNotFoundError extends Error {
   constructor(findingId: string) {
     super(`Finding "${findingId}" was not found`);
@@ -198,6 +209,14 @@ export class ScanProfileNotFoundError extends Error {
   constructor(profileId: string) {
     super(`Scan profile "${profileId}" was not found`);
     this.name = "ScanProfileNotFoundError";
+  }
+}
+
+/** A custom scan profile that doesn't hold up (scanProfileStore.ts), or a change to a built-in one. */
+export class InvalidScanProfileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidScanProfileError";
   }
 }
 

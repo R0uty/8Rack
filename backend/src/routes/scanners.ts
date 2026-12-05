@@ -4,12 +4,43 @@ import { abortOnClientDisconnect } from "./streamUtils.js";
 import { cancelScanRun, createScanRun, getScan, listScans, previewScan } from "../services/scanRunner.js";
 import type { ScanEvent } from "../services/scanRunner.js";
 import { ScanRunNotFoundError } from "../services/errors.js";
+import { COMPOSABLE_SCAN_TOOLS, createCustomProfile, deleteCustomProfile, updateCustomProfile } from "../services/scanProfileStore.js";
+import type { CustomProfileInput } from "../services/scanProfileStore.js";
 
 /** Flat, unscoped route - the profile roster isn't per-mission. GET /api/scanners. */
 export const scannersRouter = Router();
 
+/** The profiles (built-in first, then custom) and `tools`: the tool names a custom profile's step can use. */
 scannersRouter.get("/", (_req, res) => {
-  res.json({ profiles: listScanProfiles() });
+  res.json({ profiles: listScanProfiles(), tools: COMPOSABLE_SCAN_TOOLS });
+});
+
+/** Custom profiles (services/scanProfileStore.ts) - {name, description?, icon?, steps: [{toolId,
+ * arguments, label?}]}. The service validates; a bad profile is a 400 with the reason. Built-ins can't
+ * be changed. */
+scannersRouter.post("/", async (req, res, next) => {
+  try {
+    res.status(201).json({ profile: await createCustomProfile(req.body as CustomProfileInput) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+scannersRouter.put("/:id", async (req, res, next) => {
+  try {
+    res.json({ profile: await updateCustomProfile(req.params.id, req.body as CustomProfileInput) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+scannersRouter.delete("/:id", async (req, res, next) => {
+  try {
+    await deleteCustomProfile(req.params.id);
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
 });
 
 /** Mission-scoped scan routes - GET/POST /api/missions/:missionId/scans[...]. MUST be created with

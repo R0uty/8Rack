@@ -4,7 +4,9 @@ import { getTask, provideGuidance } from "./orchestrator.js";
 import { getExecution } from "./toolManager.js";
 import { getWorkOrder, listWorkOrders, refreshWorkOrder, startWorkOrder, workOrderNeedsGuidance, dependenciesSatisfied } from "./workOrderManager.js";
 import {
+  getRunOutput,
   getRunState,
+  RUN_OUTPUT_LIMIT,
   guideWorkOrderRun,
   resetRunsForTests,
   resumeAfterExecution,
@@ -289,3 +291,118 @@ describe("missionRunner work order runs", () => {
     expect(getRunState(MISSION).status).toBe("idle");
   });
 });
+
+describe("missionRunner queues hand-started steps behind a run that's going", () => {
+  it("queues a Retry instead of refusing it, and runs it once the current advance ends", async () => {
+    const hold = deferred<FactoryAdvanceResult>();
+    mockAdvance.mockReturnValueOnce(hold.promise).mockResolvedValue({ mission });
+    startRun(MISSION);
+    mockGetWorkOrder.mockReturnValue(wo({ id: "wo-2" }));
+
+    const state = startWorkOrderRun(MISSION, "wo-2");
+
+    expect(state.status).toBe("running");
+    expect(state.queuedWorkOrderIds).toEqual(["wo-2"]);
+    expect(startWorkOrder).not.toHaveBeenCalled();
+    hold.resolve({ mission });
+    await settle();
+    await settle();
+    expect(startWorkOrder).toHaveBeenCalledWith("wo-2", expect.any(Function), expect.any(AbortSignal));
+    expect(getRunState(MISSION).queuedWorkOrderIds ?? []).toEqual([]);
+    expect(getRunState(MISSION).status).toBe("idle");
+  });
+
+  it("queues guidance the same way", async () => {
+    const hold = deferred<FactoryAdvanceResult>();
+    mockAdvance.mockReturnValueOnce(hold.promise).mockResolvedValue({ mission });
+    startRun(MISSION);
+    mockGetWorkOrder.mockReturnValue(wo({ status: "waiting_approval", orchestratorTaskId: "task-1" }));
+    mockNeedsGuidance.mockReturnValue(true);
+
+    guideWorkOrderRun(MISSION, "wo-1", "use dig");
+    hold.resolve({ mission });
+    await settle();
+    await settle();
+
+    expect(provideGuidance).toHaveBeenCalledWith("task-1", "use dig", expect.any(Function), expect.any(AbortSignal));
+  });
+
+  it("skips a queued Retry the Director already started", async () => {
+    const hold = deferred<FactoryAdvanceResult>();
+    mockAdvance.mockReturnValueOnce(hold.promise).mockResolvedValue({ mission });
+    startRun(MISSION);
+    mockGetWorkOrder.mockReturnValue(wo({ id: "wo-2" }));
+    startWorkOrderRun(MISSION, "wo-2");
+    mockGetWorkOrder.mockReturnValue(wo({ id: "wo-2", status: "completed" }));
+
+    hold.resolve({ mission });
+    await settle();
+    await settle();
+
+    expect(startWorkOrder).not.toHaveBeenCalled();
+    expect(getRunState(MISSION).status).toBe("idle");
+  });
+
+  it("drops the queue when the run is stopped", async () => {
+    const hold = deferred<FactoryAdvanceResult>();
+    mockAdvance.mockImplementationOnce((_m, _c, signal) => {
+      signal?.addEventListener("abort", () => hold.reject(new RequestCancelledError()));
+      return hold.promise;
+    });
+    startRun(MISSION);
+    mockGetWorkOrder.mockReturnValue(wo({ id: "wo-2" }));
+    startWorkOrderRun(MISSION, "wo-2");
+
+    stopRun(MISSION);
+    await settle();
+
+    expect(startWorkOrder).not.toHaveBeenCalled();
+    expect(getRunState(MISSION).queuedWorkOrderIds ?? []).toEqual([]);
+  });
+
+  it("still refuses a second Advance while one is going", () => {
+    mockAdvance.mockReturnValue(deferred<FactoryAdvanceResult>().promise);
+    startRun(MISSION);
+    expect(() => startRun(MISSION)).toThrow(RunInProgressError);
+  });
+});
+
+describe("missionRunner keeps the output of the order generating", () => {
+  it("keeps what the current order printed, for a client that connects mid-run", async () => {
+    const hold = deferred<FactoryAdvanceResult>();
+    mockAdvance.mockImplementation(async (_id, onChunk, _signal, onWorkOrder) => {
+      onWorkOrder?.("wo-7");
+      onChunk?.("Scanning ");
+      onChunk?.("ports");
+      return hold.promise;
+    });
+
+    startRun(MISSION);
+    await settle();
+
+    expect(getRunOutput(MISSION)).toEqual({ workOrderId: "wo-7", content: "Scanning ports" });
+    hold.resolve({ mission });
+  });
+
+  it("starts over when another order begins generating, and keeps only the tail", async () => {
+    mockAdvance.mockImplementation(async (_id, onChunk, _signal, onWorkOrder) => {
+      onWorkOrder?.("wo-1");
+      onChunk?.("first order");
+      onWorkOrder?.("wo-2");
+      onChunk?.("x".repeat(RUN_OUTPUT_LIMIT + 10));
+      return { mission };
+    });
+
+    startRun(MISSION);
+    await settle();
+
+    const output = getRunOutput(MISSION);
+    expect(output?.workOrderId).toBe("wo-2");
+    expect(output?.content).toHaveLength(RUN_OUTPUT_LIMIT);
+  });
+
+  it("has nothing for a mission that never ran", () => {
+    expect(getRunOutput("22222222-2222-4222-8222-222222222222")).toBeUndefined();
+  });
+});
+

@@ -24,9 +24,11 @@ import {
   NoFindingsSelectedError,
   PrivilegedCommandError,
   MissionNotFoundError,
+  InvalidEvidenceError,
   ReportNotFoundError,
   RequestCancelledError,
   ScanProfileNotFoundError,
+  InvalidScanProfileError,
   ScanRunNotFoundError,
   InvalidScanTargetError,
   ScanTargetRequiredError,
@@ -122,6 +124,10 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     res.status(409).json({ error: err.message, code: "INVALID_TASK_STATE" });
     return;
   }
+  if (err instanceof InvalidEvidenceError) {
+    res.status(err.status).json({ error: err.message, code: err.status === 404 ? "EVIDENCE_NOT_FOUND" : "INVALID_EVIDENCE" });
+    return;
+  }
   if (err instanceof MissionNotFoundError) {
     res.status(404).json({ error: err.message, code: "MISSION_NOT_FOUND" });
     return;
@@ -156,6 +162,10 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
   if (err instanceof CveLookupError) {
     res.status(502).json({ error: err.message, code: "CVE_LOOKUP_FAILED" });
+    return;
+  }
+  if (err instanceof InvalidScanProfileError) {
+    res.status(400).json({ error: err.message, code: "INVALID_SCAN_PROFILE" });
     return;
   }
   if (err instanceof ScanProfileNotFoundError) {

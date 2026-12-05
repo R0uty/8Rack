@@ -8,6 +8,7 @@ import {
   listExecutions,
   loadExecutionsFromDisk,
   rejectExecution,
+  MAX_PENDING_STDIN_BYTES,
   requestExecution,
 } from "./toolManager.js";
 import { getMission, onMissionDeleted } from "./missionManager.js";
@@ -552,6 +553,18 @@ describe("confirmation races", () => {
 
     expect(getExecution(record.id)?.status).toBe("rejected");
     expect(getExecution(record.id)?.result).toBeUndefined();
+  });
+});
+
+describe("stdin of requests nobody decides on", () => {
+  it("fails the oldest pending write once waiting content passes the cap, instead of keeping it forever", async () => {
+    const half = "x".repeat(MAX_PENDING_STDIN_BYTES / 2 + 1);
+    const first = await requestExecution({ tool: "tools.write_file", arguments: ["a.txt"], missionId: "proj-stdin-mem", stdin: half });
+    const second = await requestExecution({ tool: "tools.write_file", arguments: ["b.txt"], missionId: "proj-stdin-mem", stdin: half });
+
+    expect(getExecution(first.id)?.status).toBe("failed");
+    expect(getExecution(first.id)?.result?.stderr).toMatch(/waiting for approval/);
+    expect(getExecution(second.id)?.status).toBe("pending_confirmation");
   });
 });
 

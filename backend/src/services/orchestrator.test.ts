@@ -30,6 +30,8 @@ import {
   parseToolRequests,
   provideGuidance,
   resumeTask,
+  loadTasksFromDisk,
+  rejectPendingRequests,
 } from "./orchestrator.js";
 import { getStatus as getRagStatus, search as searchKnowledgeBase } from "./knowledgeBase.js";
 import { createFinding, getMissionFindings } from "./findingsManager.js";
@@ -38,7 +40,7 @@ import { queryNvd } from "./cveLookup.js";
 import { getMcpTool, listMcpTools } from "./mcpClient.js";
 import { logActivity } from "./activityLog.js";
 import { getMission, onMissionDeleted } from "./missionManager.js";
-import { writeMissionJson } from "./missionStore.js";
+import { listMissionIds, readMissionJson, writeMissionJson } from "./missionStore.js";
 import type { AgentWithStatus } from "../types/agent.js";
 import type { ChatResponseChunk } from "../types/ollama.js";
 import type { ExecutionRecord } from "../types/execution.js";
@@ -2232,7 +2234,7 @@ describe("replies with several tool calls", () => {
     expect(task.finalResponse).toBe("Done.");
     expect(task.toolCallCount).toBe(2);
     expect(mockStreamAgentChat).toHaveBeenCalledTimes(2);
-    expect(listAssets("proj-multi-call").map((a) => a.value).sort()).toEqual(["3000", "3001"]);
+    expect(listAssets("proj-multi-call").map((a) => a.value).sort()).toEqual(["3000/tcp", "3001/tcp"]);
   });
 
   it("finishes instead of looping when the model re-sends a batch it already recorded", async () => {
@@ -2303,7 +2305,7 @@ describe("replies with several tool calls", () => {
     expect(task.status).toBe("completed");
     expect(task.finalResponse).toContain("Stopped after repeated failed upsert_asset calls");
     expect(task.toolCallCount).toBe(5);
-    expect(listAssets("proj-stuck-recording").map((a) => a.value)).toEqual(["5000"]);
+    expect(listAssets("proj-stuck-recording").map((a) => a.value)).toEqual(["5000/tcp"]);
   });
 
   it("accepts a bare number as an asset's value", async () => {
@@ -2313,7 +2315,7 @@ describe("replies with several tool calls", () => {
 
     await createTask("test-agent", "objective", "proj-numeric-value");
 
-    expect(listAssets("proj-numeric-value").map((a) => a.value)).toEqual(["6000"]);
+    expect(listAssets("proj-numeric-value").map((a) => a.value)).toEqual(["6000/tcp"]);
   });
 
   it("corrects a model that writes a tool's result itself instead of treating it as the answer", async () => {
@@ -2876,6 +2878,34 @@ describe("tools.write_file", () => {
     expect(mockRequestExecution).toHaveBeenCalledWith(
       expect.objectContaining({ tool: "tools.write_file", arguments: ["notes/a.txt"], stdin: "hello" }),
     );
+  });
+});
+
+describe("rejectPendingRequests", () => {
+  it("rejects a request still awaiting approval, even on a task that already finished", async () => {
+    const missionId = randomUUID();
+    const pendingId = randomUUID();
+    const doneId = randomUUID();
+    const task = {
+      id: randomUUID(), missionId, agentId: "recon-agent", objective: "o", status: "failed", messages: [],
+      toolExecutionIds: [doneId, pendingId], toolCallCount: 2, createdAt: 1, updatedAt: 1,
+    } as unknown as OrchestratorTask;
+    vi.mocked(listMissionIds).mockResolvedValueOnce([missionId]);
+    vi.mocked(readMissionJson).mockResolvedValueOnce([task]);
+    await loadTasksFromDisk();
+    mockGetExecution.mockImplementation((id) =>
+      ({ id, status: id === pendingId ? "pending_confirmation" : "completed" }) as ExecutionRecord,
+    );
+
+    rejectPendingRequests(task.id);
+
+    expect(mockRejectExecution).toHaveBeenCalledTimes(1);
+    expect(mockRejectExecution).toHaveBeenCalledWith(pendingId);
+  });
+
+  it("does nothing for an unknown task", () => {
+    expect(() => rejectPendingRequests(randomUUID())).not.toThrow();
+    expect(mockRejectExecution).not.toHaveBeenCalled();
   });
 });
 

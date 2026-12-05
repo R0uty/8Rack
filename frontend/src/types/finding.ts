@@ -36,7 +36,15 @@ export type EvidenceType =
   | "terminal_output"
   | "tool_result"
   | "agent_reasoning"
-  | "note";
+  | "note"
+  | "screenshot";
+
+/** Mirrors backend EvidenceFile: an image a human attached, served by GET /api/findings/:id/evidence/:evidenceId/file. */
+export interface EvidenceFile {
+  name: string;
+  contentType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  size: number;
+}
 
 export interface EvidenceItem {
   id: string;
@@ -45,6 +53,8 @@ export interface EvidenceItem {
   createdAt: number;
   agentId?: string;
   executionId?: string;
+  /** Set on a "screenshot" item; `content` is its caption. */
+  file?: EvidenceFile;
 }
 
 export interface Finding {

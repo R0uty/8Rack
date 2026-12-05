@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { createMission, deleteMission, getMission, listMissions, updateMission } from "../services/missionManager.js";
-import { getRunState, startRun, stopRun } from "../services/missionRunner.js";
+import { getRunOutput, getRunState, startRun, stopRun } from "../services/missionRunner.js";
 import { subscribeMission } from "../services/missionEvents.js";
 import { previewAdvance } from "../services/factoryDirector.js";
 import { getMissionAttention } from "../services/missionAttention.js";
 import { listActivity, logActivity } from "../services/activityLog.js";
+import { exportMission } from "../services/missionExport.js";
 import { MissionNotFoundError } from "../services/errors.js";
 import { MISSION_STATUSES } from "../types/mission.js";
 import type { MissionStatus } from "../types/mission.js";
@@ -168,6 +169,20 @@ missionsRouter.get("/:id/activity", (req, res) => {
   res.json({ activity: listActivity(req.params.id) });
 });
 
+/** Everything 8Rack keeps for the mission as one zip (services/missionExport.ts), for archiving or a
+ * submission. Raw tool output and evidence included: treat the file like the mission's folder. */
+missionsRouter.get("/:id/export", async (req, res, next) => {
+  try {
+    const { filename, zip } = await exportMission(req.params.id);
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(zip);
+  } catch (err) {
+    next(err);
+  }
+});
+
 async function requireExistingMission(id: string): Promise<void> {
   if (!(await getMission(id))) throw new MissionNotFoundError(id);
 }
@@ -242,7 +257,12 @@ missionsRouter.get("/:id/events", async (req, res, next) => {
   res.flushHeaders();
 
   const write = (event: MissionStreamEvent) => res.write(`${JSON.stringify(event)}\n`);
-  write({ type: "run_state", run: getRunState(missionId) });
+  const run = getRunState(missionId);
+  write({ type: "run_state", run });
+  // Model output printed before this client connected (a page reload mid-run) - sent once, marked so
+  // the client replaces its pane with it rather than appending.
+  const output = run.status === "running" ? getRunOutput(missionId) : undefined;
+  if (output?.content) write({ type: "chunk", workOrderId: output.workOrderId, content: output.content, replay: true });
   const unsubscribe = subscribeMission(missionId, write);
   const heartbeat = setInterval(() => res.write("\n"), EVENTS_HEARTBEAT_MS);
   res.on("close", () => {

@@ -17,6 +17,9 @@ export interface MissionRunState {
   status: MissionRunStatus;
   /** The order currently generating (running), or the one the run stopped on. */
   workOrderId?: string;
+  /** Orders a Retry or a note was sent to while the run was going: each runs, in order, once the
+   * current advance ends (missionRunner.ts). */
+  queuedWorkOrderIds?: string[];
   reason?: string;
   startedAt?: number;
   updatedAt: number;
@@ -26,7 +29,7 @@ export interface MissionRunState {
 export type MissionStreamEvent =
   | { type: "run_state"; run: MissionRunState }
   /** A token of model output, tagged with the work order generating it. */
-  | { type: "chunk"; workOrderId?: string; content: string }
+  | { type: "chunk"; workOrderId?: string; content: string; replay?: boolean }
   /** A mission-scoped store was written: re-read that resource. `resource` is the store's file name
    * without ".json" (work-orders, executions, findings, assets, activity, orchestrator-tasks,
    * reports, scans, mission). */

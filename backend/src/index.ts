@@ -21,8 +21,10 @@ import {
 } from "./services/mcpClient.js";
 import { registerScanProfile } from "./extensions/scannerRegistry.js";
 import { builtinScanProfiles } from "./scanners/builtins.js";
+import { loadCustomScanProfiles } from "./services/scanProfileStore.js";
 
 for (const profile of builtinScanProfiles) registerScanProfile(profile);
+await loadCustomScanProfiles();
 
 // Before listening: until the token is loaded every /api request is refused.
 await loadOrCreateApiToken();

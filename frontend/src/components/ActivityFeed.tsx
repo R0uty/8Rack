@@ -1,12 +1,25 @@
+import { useMemo, useState } from "react";
 import { Activity } from "lucide-react";
 import type { MissionEvent, MissionEventType } from "../types/missionEvent";
 import { relativeTime } from "../lib/relativeTime";
-import { GlassPanel, SkeletonRows, StatusPill, type Tone, Notice } from "./ui";
+import { GlassPanel, SELECT_CLASS, SkeletonRows, StatusPill, type Tone, Notice } from "./ui";
 
 interface ActivityFeedProps {
   events: MissionEvent[];
   loading: boolean;
   error: string | null;
+  /** The mission's work orders, to find the agent behind an event that names only its order. */
+  workOrders?: { id: string; agentId: string }[];
+  /** Show at most this many of the events that pass the filters. */
+  limit?: number;
+}
+
+/** The agent behind an event: named in it, or the agent of the work order it's about. */
+function agentOf(event: MissionEvent, workOrders: { id: string; agentId: string }[]): string | undefined {
+  const meta = event.meta ?? {};
+  if (typeof meta.agentId === "string") return meta.agentId;
+  if (typeof meta.workOrderId === "string") return workOrders.find((w) => w.id === meta.workOrderId)?.agentId;
+  return undefined;
 }
 
 const EVENT_TONE: Record<MissionEventType, Tone> = {
@@ -53,14 +66,45 @@ const EVENT_LABEL: Record<MissionEventType, string> = {
  * discovered, work orders created/started/settled, findings created/validated, reports generated,
  * mission status changes, and blocked out-of-scope executions - the factory's full audit trail.
  */
-export function ActivityFeed({ events, loading, error }: ActivityFeedProps) {
+export function ActivityFeed({ events, loading, error, workOrders = [], limit }: ActivityFeedProps) {
+  const [category, setCategory] = useState("");
+  const [agent, setAgent] = useState("");
+  const categories = useMemo(() => [...new Set(events.map((e) => EVENT_LABEL[e.type]))].sort(), [events]);
+  const agents = useMemo(
+    () => [...new Set(events.map((e) => agentOf(e, workOrders)).filter((a): a is string => !!a))].sort(),
+    [events, workOrders],
+  );
+  const shown = events
+    .filter((e) => !category || EVENT_LABEL[e.type] === category)
+    .filter((e) => !agent || agentOf(e, workOrders) === agent)
+    .slice(0, limit);
+
   if (error) return <Notice>{error}</Notice>;
   if (loading && events.length === 0) return <SkeletonRows count={5} />;
   if (events.length === 0) return <p className="text-xs text-muted">No activity yet for this mission.</p>;
 
   return (
     <div className="flex flex-col gap-1.5">
-      {events.map((event) => (
+      <div className="flex flex-wrap gap-2">
+        <select aria-label="Event type" value={category} onChange={(e) => setCategory(e.target.value)} className={SELECT_CLASS}>
+          <option value="">All events</option>
+          {categories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)} className={SELECT_CLASS}>
+          <option value="">All agents</option>
+          {agents.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+      </div>
+      {shown.length === 0 && <p className="text-xs text-muted">No activity matches these filters.</p>}
+      {shown.map((event) => (
         <GlassPanel key={event.id} padding="sm" className="flex items-center gap-2.5">
           <Activity size={13} className="shrink-0 text-muted" />
           <StatusPill tone={EVENT_TONE[event.type]} dot={false} className="shrink-0 px-1.5 py-0.5">

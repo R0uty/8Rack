@@ -79,6 +79,42 @@ describe("upsertAsset", () => {
     expect(listAssets(missionId)).toHaveLength(1);
   });
 
+  it("reads a port written with a leading word as the same port", async () => {
+    const missionId = randomUUID();
+    const scanner = await upsertAsset(missionId, { type: "port", value: "3001/tcp", discoveredBy: "nmap" });
+
+    expect((await upsertAsset(missionId, { type: "port", value: "port 3001/tcp" })).id).toBe(scanner.id);
+    expect((await upsertAsset(missionId, { type: "port", value: "Port 3001" })).id).toBe(scanner.id);
+    expect(listAssets(missionId)).toHaveLength(1);
+  });
+
+  it("treats an agent's spellings of a scanner's service as that service", async () => {
+    const missionId = randomUUID();
+    const scanner = await upsertAsset(missionId, { type: "service", value: "3001/tcp:http", discoveredBy: "nmap" });
+
+    for (const value of ["service 3001/tcp:http", "3001", "service 3001", "3001/tcp", "http", "service http", "http on 3001/tcp", "http:3001", "3001/tcp (http)"]) {
+      expect((await upsertAsset(missionId, { type: "service", value })).id, value).toBe(scanner.id);
+    }
+    expect(listAssets(missionId)).toHaveLength(1);
+  });
+
+  it("files an agent's service under the scanner's spelling when it comes first", async () => {
+    const missionId = randomUUID();
+    const agent = await upsertAsset(missionId, { type: "service", value: "service http on 8080" });
+    expect(agent.value).toBe("8080/tcp:http");
+    const scanner = await upsertAsset(missionId, { type: "service", value: "8080/tcp:http", discoveredBy: "nmap" });
+    expect(scanner.id).toBe(agent.id);
+  });
+
+  it("keeps a service name apart when more than one port runs it", async () => {
+    const missionId = randomUUID();
+    await upsertAsset(missionId, { type: "service", value: "80/tcp:http" });
+    await upsertAsset(missionId, { type: "service", value: "8080/tcp:http" });
+    await upsertAsset(missionId, { type: "service", value: "http" });
+
+    expect(listAssets(missionId)).toHaveLength(3);
+  });
+
   it("keeps ports apart when the host or protocol differs", async () => {
     const missionId = randomUUID();
     await upsertAsset(missionId, { type: "port", value: "a.example.com:80" });

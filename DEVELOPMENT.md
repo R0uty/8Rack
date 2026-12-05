@@ -12,7 +12,7 @@ this file is current.
 
 ## State (2026-11-21)
 
-- Backend 801 tests, frontend 285, the RAG server 29 and the tool server 43 (Python). Both typechecks
+- Backend 919 tests, frontend 310 (2026-12-05), the RAG server 29 and the tool server 43 (Python). Both typechecks
   are clean, and oxlint reports only warnings that were already there.
 - Last full live run: 2026-11-21, a throwaway mission against `127.0.0.1` on `qwen2.5-coder:7b` with a
   16k context window. It ran to idle with 7 work orders, 6 tool runs and 5 confirmed findings. The
@@ -20,14 +20,16 @@ this file is current.
 - **Every tool runs on the tool server** (`mcp-servers/tools/`, in a Kali container here) since
   2026-12-05; the local executor is gone. That day's live check ran a scan profile and two work orders
   on it, through a finding, its validation and a report, all on `tools.*` runs.
-- Not built yet: scope by port or path, binary evidence. See `TODO.md`.
+- Scope by port and path, screenshot evidence, mission export and custom scan profiles were added on
+  2026-12-05 ("Factory and data" in `docs/history/development-3-mcp-and-review.md`).
 
 ## The shape of a mission run
 
 1. A human creates a **mission** with scope, out-of-scope entries and rules of engagement
    (`MissionEditor`). Without scope, nothing that targets a host can run.
 2. **Advance** (`POST /api/missions/:id/factory/advance`) starts a run on the server
-   (`missionRunner.ts`) and returns at once. There's one run per mission; a second start gets a 409.
+   (`missionRunner.ts`) and returns at once. There's one run per mission; a second Advance gets a 409. A Retry or a guidance
+   note sent while a run is going waits its turn in that run instead (see "Runs, events and attention").
 3. The **Factory Director** (`factoryDirector.ts`) looks at the mission's assets, findings and work
    orders, and seeds the next **work orders** by fixed rules (below). It starts each one, chaining on
    until something needs a human or there's nothing left.
@@ -97,6 +99,12 @@ in control of what runs and against what.
   the rest. The human reviews every resolved command in the preview and
   approves the chain once. Each step still goes through `requestExecution`/`confirmExecution`, so scope
   and argument checks apply step by step. Nothing a model wrote runs without a per-call approval.
+  Besides the four built-ins (`scanners/builtins.ts`, `builtin: true`), a human can compose **custom
+  profiles** in Tools → Scans (`scanProfileStore.ts`, saved in `backend/data/scanners/custom-profiles.json`,
+  gitignored). A step may only use a tool whose profile is `kind: "network"` (never write_file or the other
+  workspace tools), must put `{target}` in an argument, and a profile has at most 10 steps. The composer
+  splits each step's argument line like a shell (`frontend/src/lib/shellArgs.ts`), but nothing ever runs
+  through a shell. Built-ins can't be edited or deleted.
 - **Scope is checked at request time and again at confirm time** (`checkExecutionScope`, using
   `scopeMatcher.ts`). Targets are pulled out of the arguments: hosts, IPs, CIDRs and URLs, with the
   mission's own TLDs recognized, trailing dots trimmed, and IPv4-mapped IPv6 compared as IPv4. The
@@ -105,12 +113,27 @@ in control of what runs and against what.
   curl, http_request, dig, nslookup, whois), get the strict reading as well
   (`scopeMatcher.ts#extractHostArguments`): every whole argument shaped like a host is one, whatever its
   TLD - `localhost`, `evil.gg`, dig's `@ns.evil.gg`, curl's bare `host:port/path` and a decimal IPv4
-  with a port. Before this (audit of 2026-12-05, H1), a no-approval http_request reached 8Rack's own
+  with a port. A bare `localhost` argument (with or without a port or path) is a target under either
+  reading, so `dig localhost` with `localhost` in scope isn't refused for naming no target. Before this (audit of 2026-12-05, H1), a no-approval http_request reached 8Rack's own
   API on a mission scoped to `example.com`. A target outside scope gets a 403 and a `scope_blocked` activity event. A command with no identifiable target is
   refused under a scope allowlist, unless the tool's profile is `kind: "workspace"`
   (read_file, write_file, list_directory, search_files, grep: they only touch the tool server's
-  workspace). That list is 8Rack's, not the server's. **Ports and paths in scope
-  entries are not enforced.** Only the host is, and the mission editor says so on each such line.
+  workspace). That list is 8Rack's, not the server's.
+- **Ports and paths in scope entries are enforced** (`scopeMatcher.ts#portAndPathOffences`). Only an
+  explicitly written port (`http://10.10.11.5:8080`, `10.10.11.5:8080`) or a path below `/`
+  (`https://app.test/api`) restricts. A host is restricted when every scope entry that matches it has a
+  port or path; each place the command reaches on that host must then fit one of those entries:
+  - a URL argument reaches its port (80/443 by default) and path, and a path matches by whole segments
+    (`/api` allows `/api/v1`, not `/apiv2`);
+  - a `host:port` argument reaches that port;
+  - a bare host reaches the ports named by `-p`/`--ports`/`-port`/`--port` (and their `-pN`/`--x=` forms).
+    No port flag, `-p-`, `--top-ports` or a range wider than 1,024 ports counts as "any port", which a
+    port-restricted host refuses: seen live, recon on a one-port scope scanned the top 1000.
+
+  An out-of-scope entry with a port or path excludes only that port or path; a host-only one excludes
+  the whole host as before. The refusal names the place and what scope allows, e.g. "10.10.11.5 (no port
+  named) - scope allows only port 80 on this host". The mission editor shows each line's meaning
+  ("port 80 only", "/api and below") instead of the old "isn't enforced" warning.
 - **Processes run on the tool server, never here.** It runs a fixed catalog with an argument list,
   never a shell string, confines path arguments to its own workspace, applies each tool's timeout and
   an output cap, and kills the whole process group on timeout or when 8Rack drops the call (see
@@ -118,7 +141,9 @@ in control of what runs and against what.
   appear as a word, caps concurrent calls (`MAX_CONCURRENT_EXECUTIONS`, default 5), cancels in-flight
   calls on Cancel and on shutdown, and caps any one call at `MCP_TOOL_TIMEOUT_MS`. write_file's content
   is never stored: the record shows its byte count, and content lost to a restart fails the run rather
-  than writing an empty file.
+  than writing an empty file. Content waiting for an approval is held in memory up to
+  `MAX_PENDING_STDIN_BYTES` (16 MB, `toolManager.ts`) across all requests; past that the oldest waiting
+  requests fail with a note asking the agent to write it again (the newest is always kept).
 - **Paths on disk:** every mission file path goes through `missionStore.ts#missionDir`, which rejects any
   id that isn't UUID-shaped. `writeMissionRecord`/`readMissionRecord` check their subdirectory and
   record id just as strictly. Add new mission-scoped stores through these functions, never a
@@ -315,6 +340,14 @@ in control of what runs and against what.
 - Cancelling a work order calls `workOrderCancelled`. If a stopped run was parked on that order, it
   re-settles on any other order still waiting, or goes `idle`. Cancelling settles no tool run, so
   without this the run kept naming the cancelled order as waiting until the next run started.
+  `cancelWorkOrder` also rejects every `pending_confirmation` request of the order's task
+  (`orchestrator.ts#rejectPendingRequests`), whatever state the task was in, so a cancelled order
+  leaves nothing in the Needs-you queue.
+- **Retry and guidance queue behind a running run.** `beginRun(missionId, step, queued)` adds the step
+  to the run's queue instead of throwing `RunInProgressError`; the run works through the queue after its
+  own pass, skipping a step that no longer applies (`stillValid`: the retried order is still pending with
+  its dependencies met; the guided order still needs guidance on the same task). The run state carries
+  `queuedWorkOrderIds`, and the dashboard says "Next, once this finishes: ...". Advance still gets a 409.
 - `missionEvents.ts` is a small pub/sub that `missionStore` can import without a cycle. Every
   `writeMissionJson` publishes `changed` with the store name, gathered over 150 ms per store. The stream
   sends `run_state` first, then `run_state` / `chunk` (tagged with `workOrderId`) / `changed`, plus a
@@ -322,7 +355,10 @@ in control of what runs and against what.
   finishes, and the Needs-you card says so while it runs.
 - Clients **re-read a list on `changed`** rather than patching it from per-record events. That's simpler,
   and the lists are small.
-- Output printed before a page reload isn't replayed, because the output tail lives on the client.
+- **Output is replayed on connect.** The runner keeps the last `RUN_OUTPUT_LIMIT` (20,000) characters
+  of the current work order's output (`getRunOutput`). When a client opens the event stream during a
+  run, it gets the run state and then one `chunk` with `replay: true`, which replaces the client's
+  output instead of appending, so a reloaded page shows what was already printed.
 - `missionAttention.ts` (`GET .../attention`) builds the Needs-you queue. Its items:
   - approvals, with the tool's description (from the tool server), 8Rack's cap on the call
     (`MCP_TOOL_TIMEOUT_MS`), targets, objective, and the agent's prose from the asking reply;
@@ -338,8 +374,12 @@ in control of what runs and against what.
 - **Assets** are a real store, not derived from findings. They're deduplicated by
   `(missionId, type, value)`, and port spellings are merged. A `parentId` tree runs
   domain → subdomain → url → port → service. Findings of the right types create assets on ingest.
-  Agents add theirs with `upsert_asset`, as `unverified`. Agent-supplied values aren't normalized
-  against parser ones, so duplicates under different names happen (`TODO.md`).
+  Agents add theirs with `upsert_asset`, as `unverified`. Port and service values are normalized
+  (`assetManager.ts#parseService`/`findService`): "port 3001/tcp", "3001", "service 3001/tcp:http",
+  "http:3001", "3001 (http)" and "http on port 3001/tcp" all mean the same thing. A service is stored as `3001/tcp:http`,
+  a port as `3001/tcp`. A partial value ("http", "3001") matches an existing service only when exactly
+  one fits, and a later full spelling upgrades the stored value. Seen live: one port appeared as four
+  assets.
 - **Validation:** a verdict (`confirmed` / `false_positive` / `duplicate`) stores
   `validationExecutionIds`: the completed real runs in that task, plus any earlier run reused for it.
   An agent's `confirmed` is refused while that list is empty (`orchestrator/pseudoTools/validateFinding.ts#runValidateFinding`):
@@ -348,8 +388,16 @@ in control of what runs and against what.
   `false_positive` and `duplicate` are still accepted without a run, and show "Unverified". A human
   status change clears the agent's verdict, and isn't gated.
 - **Evidence** stays an array on the finding (each item with its own id and optional
-  `executionId`/`agentId`), not a separate store; it's never listed on its own. Binary evidence
-  (screenshots) isn't supported.
+  `executionId`/`agentId`), not a separate store; it's never listed on its own. It's capped at 20 items,
+  dropping the oldest, but never a screenshot.
+- **Screenshots** (`findingEvidence.ts`): a human attaches an image in the finding's drawer
+  (`POST /api/findings/:id/evidence`, the body is the file, `name`/`caption` in the query, 10 MB max,
+  20 per finding). The type is decided from the bytes: PNG, JPEG, GIF or WebP only, never SVG or HTML.
+  The file goes to `missions/<id>/evidence/<evidenceId>.<ext>` and the finding gets a `screenshot` item
+  with `file: {name, contentType, size}`. `GET .../evidence/:evidenceId/file` serves it with nosniff and
+  a `sandbox` CSP; the frontend fetches it with the token and shows it from an object URL. Deleting the
+  item or the finding removes the file. Reports list screenshots under "### Screenshots" by their path
+  in the export, and don't count a caption as an unverified statement.
 - **CVE lookup** (`cveLookup.ts`) asks NVD on demand. Outbound HTTP has timeouts everywhere.
 
 ## Reports
@@ -408,6 +456,12 @@ in control of what runs and against what.
 - Deleting a mission calls every service's `onMissionDeleted` handler (stopping runs, aborting
   processes, dropping pending writes), so no ghost records survive or recreate the directory.
 - `backend/data/missions/` and `backend/data/rag/` are gitignored: they hold target and scope data.
+- **Mission export** (`missionExport.ts`, `GET /api/missions/:id/export`, the download button on the
+  dashboard): a zip of every regular file in the mission's folder (records, `execution-output/`,
+  `evidence/`), each report as `reports/<title>-<id>.md`, and a README, all under one folder named after
+  the mission. Links are skipped, so nothing outside the folder gets in. The zip is written by
+  `zipWriter.ts` on `node:zlib` (no dependency, no zip64; names are checked so none can unpack outside
+  its folder).
 
 ## Knowledge base and MCP
 
@@ -545,6 +599,8 @@ in control of what runs and against what.
 - `ui/Notice` is the one way to show an error or notice: critical ones use `role="alert"`, others
   `role="status"`. `ui/EmptyState` gives every empty list a next action. Each view sits in its own
   `ErrorBoundary`.
+- The dashboard's activity timeline filters by event type and by agent (`ActivityFeed`; an event's agent
+  is its `meta.agentId`, or the agent of its `meta.workOrderId`).
 - Browser-only preferences live in `localStorage`: `8rack.selectedMission`, `8rack:theme`,
   `8rack.notifyOnAttention`, and `8rack.setupChecklistHidden`. Nothing that matters to a mission lives in the
   browser.

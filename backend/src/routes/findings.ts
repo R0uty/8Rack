@@ -1,12 +1,14 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import {
   createFinding,
   deleteFinding,
+  getFinding,
   listFindings,
   lookupCvesForFinding,
   searchFindings,
   updateFinding,
 } from "../services/findingsManager.js";
+import { addScreenshot, MAX_SCREENSHOT_BYTES, readScreenshot, removeScreenshot, removeScreenshotFiles } from "../services/findingEvidence.js";
 import { isBackedByRun } from "../services/reportEvidence.js";
 import { sameLocationFindings } from "../services/findingLocation.js";
 import { listExecutions } from "../services/toolManager.js";
@@ -183,7 +185,9 @@ findingsRouter.patch("/:id", async (req, res, next) => {
 
 findingsRouter.delete("/:id", async (req, res, next) => {
   try {
+    const finding = getFinding(req.params.id);
     await deleteFinding(req.params.id);
+    if (finding) await removeScreenshotFiles(finding).catch((err) => console.error("Couldn't remove a deleted finding's screenshots:", err));
     res.status(204).end();
   } catch (err) {
     next(err);
@@ -197,6 +201,48 @@ findingsRouter.post("/:id/cve-lookup", async (req, res, next) => {
   try {
     const findings = await lookupCvesForFinding(req.params.id);
     res.json({ findings: withViewFields(findings) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Attaches a screenshot (services/findingEvidence.ts). The body is the image itself, of any declared
+ * type - the service decides from its bytes and takes only PNG, JPEG, GIF and WebP. `name` is the file's
+ * name, `caption` an optional description, both in the query. Over the size limit: 413. */
+findingsRouter.post(
+  "/:id/evidence",
+  express.raw({ type: () => true, limit: MAX_SCREENSHOT_BYTES }),
+  async (req, res, next) => {
+    const name = typeof req.query.name === "string" ? req.query.name : "";
+    const caption = typeof req.query.caption === "string" ? req.query.caption : undefined;
+    const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    try {
+      const finding = await addScreenshot(req.params.id, { data, name, caption });
+      res.status(201).json({ finding: withViewFields([finding])[0] });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/** A stored screenshot's bytes. Served with nosniff and a sandboxing CSP, so even opened on its own the
+ * response can only ever be shown as an image. */
+findingsRouter.get("/:id/evidence/:evidenceId/file", async (req, res, next) => {
+  try {
+    const { data, contentType } = await readScreenshot(req.params.id, req.params.evidenceId);
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+findingsRouter.delete("/:id/evidence/:evidenceId", async (req, res, next) => {
+  try {
+    const finding = await removeScreenshot(req.params.id, req.params.evidenceId);
+    res.json({ finding: withViewFields([finding])[0] });
   } catch (err) {
     next(err);
   }

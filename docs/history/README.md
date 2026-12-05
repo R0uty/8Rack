@@ -102,6 +102,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - Wordlists on the Kali tool server, for a HackTheBox test (2026-12-05)
 - orchestrator.ts split into orchestrator/ (2026-12-05)
 - The compliance harness moved out of services/ (2026-12-05)
+- Factory and data: scope by port and path, run queue, output replay, screenshots, export, custom scan profiles (2026-12-05)
 - Security audit H1/H2: strict scope on host arguments, http_request allowlist (2026-12-05)
 - Security audit M1/M2: Kali container off the host network, API access token (2026-12-05)
 - Security audit L1/L2: npm advisories, reports that load nothing (2026-12-05)

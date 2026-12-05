@@ -10,10 +10,15 @@ export const TEST_API_TOKEN = "test-api-token-0123456789abcdefghijklmnop";
 export interface TestResponse {
   status: number;
   body: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- tests read arbitrary JSON
+  headers: Record<string, string | string[] | undefined>;
+  /** The body's bytes, for a binary response. */
+  raw: Buffer;
 }
 
 export interface TestServer {
   request(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<TestResponse>;
+  /** The first `count` non-empty lines of a streamed (NDJSON) GET, parsed, then hangs up. */
+  readLines(path: string, count: number): Promise<unknown[]>;
   close(): Promise<void>;
 }
 
@@ -30,7 +35,9 @@ export async function startTestServer(): Promise<TestServer> {
 
   return {
     request(method, path, body, headers = {}) {
-      const payload = body === undefined ? undefined : JSON.stringify(body);
+      // A Buffer is sent as it is (an upload; set its Content-Type in headers), anything else as JSON.
+      const payload = body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body);
+      const contentType = Buffer.isBuffer(body) ? "application/octet-stream" : "application/json";
       return new Promise((resolve, reject) => {
         const req = httpRequest(
           {
@@ -42,27 +49,57 @@ export async function startTestServer(): Promise<TestServer> {
               Host: `localhost:${env.port}`,
               Origin: env.corsOrigin,
               "X-8Rack-Token": TEST_API_TOKEN,
-              ...(payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {}),
+              ...(payload ? { "Content-Type": contentType, "Content-Length": Buffer.byteLength(payload) } : {}),
               ...headers,
             },
           },
           (res) => {
-            let text = "";
-            res.setEncoding("utf-8");
-            res.on("data", (chunk: string) => (text += chunk));
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
             res.on("end", () => {
+              const raw = Buffer.concat(chunks);
+              const text = raw.toString("utf-8");
               let parsed: unknown = text;
               try {
                 parsed = text ? JSON.parse(text) : undefined;
               } catch {
                 // Not JSON - leave the text.
               }
-              resolve({ status: res.statusCode ?? 0, body: parsed });
+              resolve({ status: res.statusCode ?? 0, body: parsed, headers: res.headers, raw });
             });
           },
         );
         req.on("error", reject);
         if (payload) req.write(payload);
+        req.end();
+      });
+    },
+    readLines(path, count) {
+      return new Promise((resolve, reject) => {
+        const req = httpRequest(
+          {
+            host: "127.0.0.1",
+            port,
+            method: "GET",
+            path,
+            headers: { Host: `localhost:${env.port}`, Origin: env.corsOrigin, "X-8Rack-Token": TEST_API_TOKEN },
+          },
+          (res) => {
+            let text = "";
+            res.setEncoding("utf-8");
+            res.on("data", (chunk: string) => {
+              text += chunk;
+              const lines = text.split("\n").filter((l) => l.trim());
+              if (lines.length >= count && text.endsWith("\n")) {
+                req.destroy();
+                resolve(lines.slice(0, count).map((l) => JSON.parse(l)));
+              }
+            });
+          },
+        );
+        req.on("error", (err) => {
+          if (!req.destroyed) reject(err);
+        });
         req.end();
       });
     },

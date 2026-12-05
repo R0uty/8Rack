@@ -12,7 +12,7 @@ import {
   startWorkOrder,
   workOrderNeedsGuidance,
 } from "./workOrderManager.js";
-import { cancelTask, createTask, getTask, resumeTask } from "./orchestrator.js";
+import { cancelTask, createTask, getTask, rejectPendingRequests, resumeTask } from "./orchestrator.js";
 import { getExecution } from "./toolManager.js";
 import { onMissionDeleted } from "./missionManager.js";
 import { InvalidTaskStateError, InvalidWorkOrderStateError, RequestCancelledError, WorkOrderNotFoundError } from "./errors.js";
@@ -21,7 +21,7 @@ import { listActivity } from "./activityLog.js";
 import type { OrchestratorTask } from "./orchestrator.js";
 import type { WorkOrder } from "../types/workOrder.js";
 
-vi.mock("./orchestrator.js", () => ({ createTask: vi.fn(), cancelTask: vi.fn(), getTask: vi.fn(), resumeTask: vi.fn() }));
+vi.mock("./orchestrator.js", () => ({ createTask: vi.fn(), cancelTask: vi.fn(), getTask: vi.fn(), resumeTask: vi.fn(), rejectPendingRequests: vi.fn() }));
 vi.mock("./toolManager.js", () => ({ getExecution: vi.fn() }));
 const mockResumeTask = vi.mocked(resumeTask);
 const mockGetExecution = vi.mocked(getExecution);
@@ -283,6 +283,21 @@ describe("cancelWorkOrder", () => {
     const cancelled = cancelWorkOrder(wo.id);
     expect(mockCancelTask).not.toHaveBeenCalled();
     expect(cancelled.status).toBe("cancelled");
+  });
+
+  it("rejects its task's pending tool requests even when the task can't be cancelled any more", async () => {
+    const missionId = randomUUID();
+    const wo = await createWorkOrder(missionId, { agentId: "a", objective: "o" });
+    const task = fixtureTask({ missionId, status: "waiting_confirmation" });
+    mockCreateTask.mockResolvedValueOnce(task);
+    await startWorkOrder(wo.id);
+    mockCancelTask.mockImplementationOnce(() => {
+      throw new Error("already finished");
+    });
+
+    cancelWorkOrder(wo.id);
+
+    expect(vi.mocked(rejectPendingRequests)).toHaveBeenCalledWith(task.id);
   });
 
   it("throws WorkOrderNotFoundError for an unknown id", () => {

@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { checkScope, extractHostArguments, extractTargets, ipv4FromMapped, isInScope, isTargetOutOfScope } from "./scopeMatcher.js";
 
 describe("extractTargets", () => {
+  it("reads a bare localhost argument, with or without a port or path, as a target", () => {
+    expect(extractTargets(["-sV", "localhost"])).toEqual(["localhost"]);
+    expect(extractTargets(["-sV", "-p", "3000", "LOCALHOST:3000"])).toEqual(["localhost"]);
+    expect(extractTargets(["localhost/admin"])).toEqual(["localhost"]);
+  });
+
+  it("doesn't read localhost inside a longer word as a target", () => {
+    expect(extractTargets(["--no-localhost-check", "notlocalhost"])).toEqual([]);
+  });
+
   it("extracts a bare domain", () => {
     expect(extractTargets(["dig", "example.com"])).toEqual(["example.com"]);
   });
@@ -249,5 +259,74 @@ describe("strict host arguments (network tools and tools that run without approv
   it("leaves the default check as it was for other tools", () => {
     expect(checkScope(scope, [], ["-oN", "out.nmap", "example.com"]).verdict).toBe("in_scope");
     expect(extractHostArguments(["-oN", "scan.txt", "results.json"])).toEqual([]);
+  });
+});
+
+describe("checkScope: ports and paths in scope entries", () => {
+  const verdict = (scope: string[], args: string[], outOfScope: string[] = []) => checkScope(scope, outOfScope, args).verdict;
+
+  describe("a host scoped to one port", () => {
+    const scope = ["10.10.11.5:80"];
+    it("allows that port, named with -p, as host:port or in a URL", () => {
+      expect(verdict(scope, ["-sV", "-p", "80", "10.10.11.5"])).toBe("in_scope");
+      expect(verdict(scope, ["-p80", "10.10.11.5"])).toBe("in_scope");
+      expect(verdict(scope, ["10.10.11.5:80"])).toBe("in_scope");
+      expect(verdict(scope, ["-u", "http://10.10.11.5/FUZZ"])).toBe("in_scope");
+    });
+    it("refuses a scan that names no port, since it reaches the default ones", () => {
+      expect(verdict(scope, ["-sV", "10.10.11.5"])).toBe("out_of_scope");
+      expect(verdict(scope, ["-sV", "--top-ports", "100", "10.10.11.5"])).toBe("out_of_scope");
+      expect(verdict(scope, ["-p-", "10.10.11.5"])).toBe("out_of_scope");
+    });
+    it("refuses other ports", () => {
+      expect(verdict(scope, ["-p", "22,80", "10.10.11.5"])).toBe("out_of_scope");
+      expect(verdict(scope, ["-p", "79-81", "10.10.11.5"])).toBe("out_of_scope");
+      expect(verdict(scope, ["http://10.10.11.5:8080/"])).toBe("out_of_scope");
+      expect(verdict(scope, ["https://10.10.11.5/"])).toBe("out_of_scope");
+    });
+    it("says which ports are allowed", () => {
+      const v = checkScope(scope, [], ["-sV", "10.10.11.5"]);
+      expect(v.verdict === "out_of_scope" && v.offending.join(" ")).toMatch(/10\.10\.11\.5.*80/);
+    });
+  });
+
+  it("allows any port listed across several entries for the host", () => {
+    expect(verdict(["10.10.11.5:80", "10.10.11.5:443"], ["-p", "80,443", "10.10.11.5"])).toBe("in_scope");
+  });
+
+  it("leaves a host unrestricted when one of its entries has no port or path", () => {
+    expect(verdict(["example.com", "example.com:443"], ["-sV", "example.com"])).toBe("in_scope");
+  });
+
+  describe("a URL scoped to a path", () => {
+    const scope = ["https://app.example.com/shop"];
+    it("allows that path and below", () => {
+      expect(verdict(scope, ["https://app.example.com/shop"])).toBe("in_scope");
+      expect(verdict(scope, ["https://app.example.com/shop/item?id=1"])).toBe("in_scope");
+    });
+    it("refuses other paths, a longer name included, and contact without a path", () => {
+      expect(verdict(scope, ["https://app.example.com/"])).toBe("out_of_scope");
+      expect(verdict(scope, ["https://app.example.com/shopping"])).toBe("out_of_scope");
+      expect(verdict(scope, ["-sV", "app.example.com"])).toBe("out_of_scope");
+    });
+  });
+
+  describe("an out-of-scope port", () => {
+    const scope = ["10.10.11.5"];
+    const out = ["10.10.11.5:22"];
+    it("excludes only that port", () => {
+      expect(verdict(scope, ["-p", "80", "10.10.11.5"], out)).toBe("in_scope");
+      expect(verdict(scope, ["http://10.10.11.5/"], out)).toBe("in_scope");
+    });
+    it("refuses that port, and a scan that may reach it", () => {
+      expect(verdict(scope, ["-p", "22", "10.10.11.5"], out)).toBe("out_of_scope");
+      expect(verdict(scope, ["-sV", "10.10.11.5"], out)).toBe("out_of_scope");
+    });
+  });
+
+  it("excludes an out-of-scope path and below, not the rest of the host", () => {
+    const out = ["https://example.com/admin"];
+    expect(verdict(["example.com"], ["https://example.com/admin/users"], out)).toBe("out_of_scope");
+    expect(verdict(["example.com"], ["https://example.com/"], out)).toBe("in_scope");
   });
 });

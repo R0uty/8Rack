@@ -7,7 +7,7 @@ import type { ScanProfile } from "../types/scanner.js";
  * hostname/URL/IP forms). The tool server adds no default flags for these tools, so steps carry
  * "-silent" themselves where the parsers expect it (httpx/katana/nuclei/subfinder).
  */
-export const builtinScanProfiles: ScanProfile[] = [
+export const builtinScanProfiles: ScanProfile[] = ([
   {
     id: "quick-recon",
     name: "Quick Recon",
@@ -50,4 +50,4 @@ export const builtinScanProfiles: ScanProfile[] = [
       { toolId: "httpx", arguments: ["-silent", "-u", "{target}"] },
     ],
   },
-];
+] satisfies ScanProfile[]).map((profile) => ({ ...profile, builtin: true }));

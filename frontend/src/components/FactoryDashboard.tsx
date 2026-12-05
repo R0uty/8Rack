@@ -1,6 +1,6 @@
 import { selectForReport } from "../lib/reportSelection";
 import { useEffect, useState } from "react";
-import { Bell, BellOff, FileText, Pencil, Play, Square, Wrench } from "lucide-react";
+import { Bell, BellOff, Download, FileText, Pencil, Play, Square, Wrench } from "lucide-react";
 import { FactoryPipeline } from "./FactoryPipeline";
 import { NeedsYouQueue } from "./NeedsYouQueue";
 import { ActivityFeed } from "./ActivityFeed";
@@ -18,6 +18,7 @@ import { useReports } from "../hooks/useReports";
 import { useRefreshOnActivate } from "../hooks/useRefreshOnActivate";
 import { useMissionLive } from "../hooks/useMissionEvents";
 import { advanceFactory, stopFactory } from "../services/factoryApi";
+import { downloadMissionExport } from "../services/missionsApi";
 import { useAppNav } from "../lib/appNav";
 import { agentName } from "../lib/agentName";
 import { describePreview, needsYouCount } from "../lib/attention";
@@ -131,6 +132,7 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
   };
   const handleAdvance = () => runAction(advanceFactory, "Factory advance failed");
   const handleStop = () => runAction(stopFactory, "Couldn't stop the run");
+  const handleExport = () => runAction(downloadMissionExport, "Couldn't export the mission");
 
   if (!mission)
     return (
@@ -178,6 +180,7 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
             )}
           </div>
           <div className="flex items-center gap-1.5">
+            <IconButton icon={Download} label="Download the mission as a zip (records, tool output, evidence, reports)" size="sm" onClick={() => void handleExport()} disabled={requesting} />
             {alerts.supported && (
               <IconButton
                 icon={alerts.enabled ? Bell : BellOff}
@@ -209,6 +212,15 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
               Running{outputOrder ? `: ${agentName(agents, outputOrder.agentId)} - ${outputOrder.objective}` : "…"}
             </p>
             {output && <LiveOutput output={output} />}
+            {!!run?.queuedWorkOrderIds?.length && (
+              <p className="text-[11px] text-muted" role="status">
+                Next, once this finishes:{" "}
+                {run.queuedWorkOrderIds
+                  .map((id) => workOrders.find((w) => w.id === id))
+                  .map((w) => (w ? `${agentName(agents, w.agentId)} - ${w.objective}` : "a work order"))
+                  .join("; ")}
+              </p>
+            )}
           </div>
         )}
       </GlassPanel>
@@ -262,7 +274,9 @@ export function FactoryDashboard({ agents, mission, active = true, onMissionsCha
           Activity
         </SectionHeading>
         <ActivityFeed
-          events={showAllActivity ? events : events.slice(0, RECENT_ACTIVITY)}
+          events={events}
+          limit={showAllActivity ? undefined : RECENT_ACTIVITY}
+          workOrders={workOrders}
           loading={activityLoading}
           error={activityError}
         />

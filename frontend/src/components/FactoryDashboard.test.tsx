@@ -11,6 +11,7 @@ import { AppNavContext } from "../lib/appNav";
 import { useActivity } from "../hooks/useActivity";
 import { useReports } from "../hooks/useReports";
 import { advanceFactory, stopFactory } from "../services/factoryApi";
+import { downloadMissionExport } from "../services/missionsApi";
 import { dispatchMissionEvent, resetMissionEventsForTests } from "../services/missionEvents";
 import type { Mission } from "../types/mission";
 
@@ -21,6 +22,7 @@ vi.mock("../hooks/useAttention", () => ({ useAttention: vi.fn(), useFactoryPrevi
 vi.mock("../hooks/useActivity", () => ({ useActivity: vi.fn() }));
 vi.mock("../hooks/useReports", () => ({ useReports: vi.fn() }));
 vi.mock("../services/factoryApi", () => ({ advanceFactory: vi.fn(), stopFactory: vi.fn() }));
+vi.mock("../services/missionsApi", () => ({ downloadMissionExport: vi.fn() }));
 vi.mock("./FactoryPipeline", () => ({ FactoryPipeline: () => <div data-testid="pipeline" /> }));
 vi.mock("./NeedsYouQueue", () => ({
   NeedsYouQueue: ({ onChanged }: { onChanged: () => void }) => (
@@ -85,7 +87,7 @@ function setupHooks() {
   });
 }
 
-const runState = (status: "running" | "blocked" | "idle", extra: { workOrderId?: string; reason?: string } = {}) => ({
+const runState = (status: "running" | "blocked" | "idle", extra: { workOrderId?: string; reason?: string; queuedWorkOrderIds?: string[] } = {}) => ({
   type: "run_state" as const,
   run: { missionId: "m1", status, updatedAt: 1, ...extra },
 });
@@ -116,6 +118,15 @@ describe("FactoryDashboard", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /Advance factory/ }));
 
     await waitFor(() => expect(mockAdvanceFactory).toHaveBeenCalledWith("m1"));
+  });
+
+  it("downloads the mission as a zip", async () => {
+    setupHooks();
+    vi.mocked(downloadMissionExport).mockResolvedValue(undefined);
+    render(<FactoryDashboard agents={[]} mission={mission} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /Download the mission as a zip/ }));
+
+    await waitFor(() => expect(downloadMissionExport).toHaveBeenCalledWith("m1"));
   });
 
   it("offers a one-click report generation while a mission is at reporting with no report yet", async () => {
@@ -282,6 +293,29 @@ describe("FactoryDashboard", () => {
     expect(screen.queryByRole("button", { name: /Advance factory/ })).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: /Stop/ }));
     expect(stopFactory).toHaveBeenCalledWith("m1");
+  });
+
+  it("says which Retry or note waits its turn in the run that's going", () => {
+    setupHooks();
+    mockUseWorkOrders.mockReturnValue({
+      workOrders: [
+        { id: "w1", status: "running", agentId: "recon-agent", objective: "Recon example.com" },
+        { id: "w2", status: "pending", agentId: "web-analyzer", objective: "Fuzz /api" },
+      ] as never,
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      create: vi.fn(),
+      start: vi.fn(),
+      cancel: vi.fn(),
+      guide: vi.fn(),
+      refreshOne: vi.fn(),
+    });
+    render(<FactoryDashboard agents={[]} mission={mission} />);
+
+    act(() => dispatchMissionEvent("m1", runState("running", { workOrderId: "w1", queuedWorkOrderIds: ["w2"] })));
+
+    expect(screen.getByText(/Next, once this finishes: web-analyzer - Fuzz \/api/)).toBeInTheDocument();
   });
 
   it("shows why the run stopped, from the server's run state", () => {

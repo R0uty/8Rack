@@ -100,7 +100,8 @@ missionWorkOrdersRouter.get("/:workOrderId", (req, res) => {
 });
 
 /** Starts a pending order as the mission's run (see services/missionRunner.ts) and returns at once;
- * once the order settles, the Factory Director carries on from there. 409 if a run is going. */
+ * once the order settles, the Factory Director carries on from there. While a run is going, the order
+ * waits its turn in it (run.queuedWorkOrderIds). */
 missionWorkOrdersRouter.post("/:workOrderId/start", (req, res, next) => {
   try {
     const run = startWorkOrderRun(missionIdOf(req), req.params.workOrderId);

@@ -23,6 +23,9 @@ export interface ScanProfile {
   description: string;
   icon: string;
   steps: ScanProfileStep[];
+  /** One of the four shipped with 8Rack (scanners/builtins.ts): can't be edited or deleted. Custom
+   * profiles (services/scanProfileStore.ts) have false. */
+  builtin?: boolean;
 }
 
 export interface ScanStepRun {

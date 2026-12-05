@@ -35,9 +35,15 @@ export async function loadAssetsFromDisk(): Promise<void> {
   }
 }
 
-/** A port arrives as "8765" or "127.0.0.1:8765" from an agent and as "8765/tcp" from a scanner parser. */
+/** "port 3001/tcp", "service http" - the word an agent puts before the value it means. */
+function withoutTypeWord(value: string): string {
+  return value.trim().replace(/^(?:port|service)\s+/i, "");
+}
+
+/** A port arrives as "8765", "port 8765" or "127.0.0.1:8765" from an agent and as "8765/tcp" from a
+ * scanner parser. */
 function parsePort(value: string): { host?: string; port: number; protocol: string } | undefined {
-  const match = /^(?:(.+):)?(\d{1,5})(?:\/(tcp|udp))?$/i.exec(value.trim());
+  const match = /^(?:(.+):)?(\d{1,5})(?:\/(tcp|udp))?$/i.exec(withoutTypeWord(value));
   if (!match) return undefined;
   return { host: match[1]?.toLowerCase(), port: Number(match[2]), protocol: match[3]?.toLowerCase() ?? "tcp" };
 }
@@ -51,13 +57,88 @@ function samePort(a: string, b: string): boolean {
   return !left.host || !right.host || left.host === right.host;
 }
 
+interface ServiceParts {
+  port?: number;
+  protocol: string;
+  name?: string;
+}
+
+const NAME = "([a-z][\\w.-]*)";
+const PORT = "(\\d{1,5})(?:/(tcp|udp))?";
+/** A scanner writes a service as "3001/tcp:http"; agents wrote the same one as "service 3001", "http",
+ * "http on 3001/tcp", "http:3001" and "3001/tcp (http)" - four assets for one port in one live run. */
+const SERVICE_SHAPES: { re: RegExp; read: (m: RegExpExecArray) => ServiceParts }[] = [
+  { re: new RegExp(`^${PORT}:${NAME}$`, "i"), read: (m) => ({ port: +m[1], protocol: m[2] ?? "tcp", name: m[3] }) },
+  { re: new RegExp(`^${PORT}\\s*\\(${NAME}\\)$`, "i"), read: (m) => ({ port: +m[1], protocol: m[2] ?? "tcp", name: m[3] }) },
+  { re: new RegExp(`^${NAME}:(\\d{1,5})$`, "i"), read: (m) => ({ port: +m[2], protocol: "tcp", name: m[1] }) },
+  { re: new RegExp(`^${NAME}\\s+on\\s+(?:port\\s+)?${PORT}$`, "i"), read: (m) => ({ port: +m[2], protocol: m[3] ?? "tcp", name: m[1] }) },
+  { re: new RegExp(`^${PORT}$`, "i"), read: (m) => ({ port: +m[1], protocol: m[2] ?? "tcp" }) },
+  { re: new RegExp(`^${NAME}$`, "i"), read: (m) => ({ protocol: "tcp", name: m[1] }) },
+];
+
+function parseService(value: string): ServiceParts | undefined {
+  const v = withoutTypeWord(value);
+  for (const { re, read } of SERVICE_SHAPES) {
+    const m = re.exec(v);
+    if (m) {
+      const parts = read(m);
+      return { ...parts, protocol: parts.protocol.toLowerCase(), name: parts.name?.toLowerCase() };
+    }
+  }
+  return undefined;
+}
+
+/** The scanner's spelling ("3001/tcp:http"), as far as the value says it. */
+function serviceValue(parts: ServiceParts): string {
+  if (parts.port === undefined) return parts.name!;
+  return parts.name ? `${parts.port}/${parts.protocol}:${parts.name}` : `${parts.port}/${parts.protocol}`;
+}
+
+/** An existing service this value means: the same port and name, or - when the value gives only one
+ * of them - the one service of the mission that has it. Two ports running http keep "http" apart. */
+function findService(missionId: string, value: string): Asset | undefined {
+  const wanted = parseService(value);
+  if (!wanted) return undefined;
+  const services = [...assets.values()]
+    .filter((a) => a.missionId === missionId && a.type === "service")
+    .map((a) => ({ asset: a, parts: parseService(a.value) }))
+    .filter((s): s is { asset: Asset; parts: ServiceParts } => s.parts !== undefined);
+  const samePort = (p: ServiceParts) => p.port === wanted.port && p.protocol === wanted.protocol;
+  if (wanted.port !== undefined && wanted.name) {
+    const exact = services.find((s) => samePort(s.parts) && s.parts.name === wanted.name);
+    if (exact) return exact.asset;
+    // An agent's "3001" or "http" recorded first, now named in full.
+    const partial = services.filter(
+      (s) => (s.parts.name === undefined && samePort(s.parts)) || (s.parts.port === undefined && s.parts.name === wanted.name),
+    );
+    return partial.length === 1 ? partial[0].asset : undefined;
+  }
+  const matches = services.filter((s) => (wanted.port !== undefined ? samePort(s.parts) : s.parts.name === wanted.name));
+  return matches.length === 1 ? matches[0].asset : undefined;
+}
+
 function findExisting(missionId: string, type: Asset["type"], value: string): Asset | undefined {
+  if (type === "service") return findService(missionId, value);
   const key = value.toLowerCase();
   for (const a of assets.values()) {
     if (a.missionId !== missionId || a.type !== type) continue;
     if (a.value.toLowerCase() === key || (type === "port" && samePort(a.value, value))) return a;
   }
   return undefined;
+}
+
+/** A port or service in the scanner's spelling when the value can be read, so the next spelling of
+ * it finds this asset. Anything else is kept as given. */
+function canonicalValue(type: Asset["type"], value: string): string {
+  if (type === "service") {
+    const parts = parseService(value);
+    return parts ? serviceValue(parts) : value;
+  }
+  if (type === "port") {
+    const port = parsePort(value);
+    if (port && !port.host) return `${port.port}/${port.protocol}`;
+  }
+  return value;
 }
 
 /** Case-insensitive lookup by raw value across every asset type for a mission - used to resolve a
@@ -80,6 +161,12 @@ export async function upsertAsset(missionId: string, input: AssetCreateInput): P
 
   if (existing) {
     existing.lastSeen = now;
+    // A service first recorded as just "3001" or "http" takes the full spelling once one arrives.
+    if (input.type === "service") {
+      const full = parseService(input.value);
+      const current = parseService(existing.value);
+      if (full?.port !== undefined && full.name && (current?.port === undefined || !current.name)) existing.value = serviceValue(full);
+    }
     existing.metadata = { ...existing.metadata, ...input.metadata };
     if (input.status !== undefined) existing.status = input.status;
     if (input.discoveredBy !== undefined) existing.discoveredBy = input.discoveredBy;
@@ -93,7 +180,7 @@ export async function upsertAsset(missionId: string, input: AssetCreateInput): P
     id: randomUUID(),
     missionId,
     type: input.type,
-    value: input.value,
+    value: canonicalValue(input.type, input.value),
     status: input.status ?? "active",
     discoveredBy: input.discoveredBy ?? "unknown",
     source: input.source ?? "manual",

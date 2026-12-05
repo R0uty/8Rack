@@ -22,9 +22,12 @@ describe("classifyScopeLine", () => {
     expect(classifyScopeLine("10.0.0.0/24").meaning).toContain("256 addresses");
   });
 
-  it("warns that ports and paths are not enforced", () => {
-    expect(classifyScopeLine("example.com:8443").warning).toMatch(/port/);
-    expect(classifyScopeLine("https://example.com/api").warning).toMatch(/Paths/);
+  it("says a port or path limits the line to it", () => {
+    expect(classifyScopeLine("example.com:8443").warning).toBeUndefined();
+    expect(classifyScopeLine("example.com:8443").meaning).toMatch(/port 8443 only/);
+    expect(classifyScopeLine("https://example.com/api").warning).toBeUndefined();
+    expect(classifyScopeLine("https://example.com/api").meaning).toMatch(/\/api and below/);
+    expect(classifyScopeLine("https://example.com:8443").meaning).toMatch(/port 8443 only/);
     expect(classifyScopeLine("https://example.com").warning).toBeUndefined();
   });
 

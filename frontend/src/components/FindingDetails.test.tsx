@@ -2,11 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FindingDetails } from "./FindingDetails";
-import { lookupCves } from "../services/findingsApi";
+import { fetchScreenshot, lookupCves, removeScreenshot, uploadScreenshot } from "../services/findingsApi";
 import { streamChat } from "../services/chatApi";
 import type { Finding } from "../types/finding";
 
-vi.mock("../services/findingsApi", () => ({ lookupCves: vi.fn() }));
+vi.mock("../services/findingsApi", () => ({
+  lookupCves: vi.fn(),
+  uploadScreenshot: vi.fn(),
+  fetchScreenshot: vi.fn(),
+  removeScreenshot: vi.fn(),
+}));
 vi.mock("../services/chatApi", () => ({ streamChat: vi.fn() }));
 
 function fixtureFinding(overrides: Partial<Finding> = {}): Finding {
@@ -236,5 +241,57 @@ describe("FindingDetails CVE lookup and AI explanation (pre-existing, unchanged 
     await user.click(screen.getByRole("button", { name: "Explain with AI" }));
 
     expect(await screen.findByText("This looks like a real vulnerability.")).toBeInTheDocument();
+  });
+
+  describe("screenshots", () => {
+    const shot = {
+      id: "ev-1",
+      type: "screenshot" as const,
+      content: "Admin panel without auth",
+      createdAt: 0,
+      file: { name: "admin.png", contentType: "image/png" as const, size: 2048 },
+    };
+
+    it("attaches a chosen image with its caption, then refreshes the finding", async () => {
+      vi.mocked(uploadScreenshot).mockResolvedValue(fixtureFinding());
+      const { onRefresh } = setup();
+      const user = userEvent.setup();
+      const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "admin.png", { type: "image/png" });
+
+      await user.type(screen.getByLabelText("Screenshot caption"), "Admin panel");
+      await user.upload(screen.getByLabelText("Attach a screenshot"), file);
+
+      expect(uploadScreenshot).toHaveBeenCalledWith("finding-1", file, "Admin panel");
+      expect(onRefresh).toHaveBeenCalled();
+    });
+
+    it("shows a stored screenshot as an image with its caption", async () => {
+      vi.mocked(fetchScreenshot).mockResolvedValue(new Blob(["x"], { type: "image/png" }));
+      URL.createObjectURL = vi.fn(() => "blob:shot");
+      URL.revokeObjectURL = vi.fn();
+      setup({ finding: fixtureFinding({ evidence: [shot] }) });
+
+      const img = await screen.findByRole("img", { name: "Admin panel without auth" });
+      expect(img).toHaveAttribute("src", "blob:shot");
+      expect(fetchScreenshot).toHaveBeenCalledWith("finding-1", "ev-1");
+    });
+
+    it("removes a screenshot", async () => {
+      vi.mocked(fetchScreenshot).mockResolvedValue(new Blob(["x"]));
+      vi.mocked(removeScreenshot).mockResolvedValue(fixtureFinding());
+      const { onRefresh } = setup({ finding: fixtureFinding({ evidence: [shot] }) });
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "Remove screenshot admin.png" }));
+
+      expect(removeScreenshot).toHaveBeenCalledWith("finding-1", "ev-1");
+      expect(onRefresh).toHaveBeenCalled();
+    });
+
+    it("says why an upload was refused", async () => {
+      vi.mocked(uploadScreenshot).mockRejectedValue(new Error("Only PNG, JPEG, GIF and WebP images can be attached."));
+      setup();
+      await userEvent.setup().upload(screen.getByLabelText("Attach a screenshot"), new File(["x"], "x.png", { type: "image/png" }));
+      expect(await screen.findByText(/Only PNG, JPEG, GIF and WebP/)).toBeInTheDocument();
+    });
   });
 });

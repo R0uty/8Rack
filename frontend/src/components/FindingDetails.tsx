@@ -3,6 +3,7 @@ import { CheckCircle2, ShieldAlert, Sparkles } from "lucide-react";
 import { Button, Sheet, StatusDot, StatusPill, type Tone, Notice } from "./ui";
 import { streamChat } from "../services/chatApi";
 import { lookupCves } from "../services/findingsApi";
+import { AttachScreenshot, ScreenshotItem } from "./ScreenshotEvidence";
 import { FINDING_STATUSES, STATUS_TONE, STATUS_VERB } from "../lib/findingStatus";
 import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/cn";
@@ -36,6 +37,7 @@ const EVIDENCE_TYPE_LABEL: Record<EvidenceType, string> = {
   tool_result: "Tool Result",
   agent_reasoning: "Agent Reasoning",
   note: "Note",
+  screenshot: "Screenshot",
 };
 
 const TEXT_INPUT_CLASS =
@@ -347,24 +349,27 @@ export function FindingDetails({ finding, findings, onClose, onUpdate, onSelectR
             </div>
           )}
 
-          {finding.evidence.length > 0 && (
-            <div className="mb-4">
-              <h3 className="mb-1.5 text-xs font-semibold text-muted">Evidence</h3>
-              <div className="flex flex-col gap-2">
-                {[...finding.evidence].reverse().map((item, i) => (
-                  <div key={i} className="rounded-lg border border-border bg-surface-2 p-2.5">
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="text-[11px] font-medium text-muted">{EVIDENCE_TYPE_LABEL[item.type]}</span>
-                      <span className="text-[11px] text-muted">{relativeTime(item.createdAt)}</span>
-                    </div>
+          <div className="mb-4">
+            <h3 className="mb-1.5 text-xs font-semibold text-muted">Evidence</h3>
+            <div className="flex flex-col gap-2">
+              {[...finding.evidence].reverse().map((item) => (
+                <div key={item.id} className="rounded-lg border border-border bg-surface-2 p-2.5">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-muted">{EVIDENCE_TYPE_LABEL[item.type] ?? item.type}</span>
+                    <span className="text-[11px] text-muted">{relativeTime(item.createdAt)}</span>
+                  </div>
+                  {item.type === "screenshot" ? (
+                    <ScreenshotItem findingId={finding.id} item={item} onChanged={onRefresh} />
+                  ) : (
                     <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-text">
                       {item.content}
                     </pre>
-                  </div>
-                ))}
-              </div>
+                  )}
+                </div>
+              ))}
+              <AttachScreenshot findingId={finding.id} onChanged={onRefresh} />
             </div>
-          )}
+          </div>
 
           {(finding.relatedAgents.length > 0 || finding.executionIds.length > 0) && (
             <div className="mb-4 grid grid-cols-2 gap-3">
