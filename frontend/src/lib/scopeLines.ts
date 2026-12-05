@@ -1,6 +1,6 @@
 /**
  * How the backend's scope checker (backend/src/services/scopeMatcher.ts#matchesEntry) will read each
- * line of a mission's Scope / Out of scope. Mirrors its shapes so the editor can show, while typing,
+ * line of a mission's Scope / Out of scope (scopeMatcher.ts#parseScopeEntry for ports and paths). Mirrors its shapes so the editor can show, while typing,
  * what a line means - and flag one it won't match anything with.
  */
 
@@ -33,12 +33,12 @@ export function classifyScopeLine(raw: string): ScopeLine {
   if (/^https?:\/\//.test(e)) {
     try {
       const url = new URL(e);
-      const hasPath = url.pathname !== "/" || url.search !== "";
+      const path = url.pathname.replace(/\/+$/, "");
+      const limits = [url.port ? `port ${url.port} only` : "", path ? `${path} and below` : ""].filter(Boolean).join(", ");
       return {
         line,
         kind: "url",
-        meaning: `Host ${url.hostname} only (not its subdomains)`,
-        warning: hasPath ? `Paths aren't checked yet - every path on ${url.hostname} is in.` : undefined,
+        meaning: `Host ${url.hostname} only (not its subdomains)${limits ? `: ${limits}` : ""}`,
       };
     } catch {
       return { line, kind: "unrecognized", meaning: "Not a valid URL", warning: "This line will match nothing." };
@@ -71,8 +71,7 @@ export function classifyScopeLine(raw: string): ScopeLine {
     return {
       line,
       kind: "host-port",
-      meaning: `${hostPort[1]}${classifyHost(hostPort[1]) === "domain" ? " and its subdomains" : ""}`,
-      warning: `The port isn't enforced yet - every port on ${hostPort[1]} is in.`,
+      meaning: `${hostPort[1]}${classifyHost(hostPort[1]) === "domain" ? " and its subdomains" : ""}, port ${hostPort[2]} only`,
     };
   }
 
@@ -82,7 +81,7 @@ export function classifyScopeLine(raw: string): ScopeLine {
   if (IPV6_RE.test(e) && e.includes(":")) return { line, kind: "ipv6", meaning: "This IPv6 address only" };
 
   if (e.includes("/")) {
-    return { line, kind: "unrecognized", meaning: "A host with a path", warning: "This line will match nothing. Paths aren't checked; write the host instead." };
+    return { line, kind: "unrecognized", meaning: "A host with a path", warning: "This line will match nothing. For a path, write the whole URL (https://host/path)." };
   }
   return { line, kind: "unrecognized", meaning: "Not a domain, IP, range or URL", warning: "This line will match nothing." };
 }

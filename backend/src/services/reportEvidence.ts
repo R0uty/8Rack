@@ -1,3 +1,4 @@
+import { SCREENSHOT_EXTENSIONS } from "../types/finding.js";
 import type { Finding } from "../types/finding.js";
 import type { ExecutionRecord } from "../types/execution.js";
 
@@ -25,6 +26,8 @@ export interface FindingEvidence {
   claims: string[];
   /** Every command that produced this finding's recorded evidence, oldest first. */
   commands: string[];
+  /** Images a human attached (findingEvidence.ts), by their path in the mission export. */
+  screenshots?: { file: string; name: string; caption: string }[];
 }
 
 function normalize(text: string): string {
@@ -49,6 +52,7 @@ export function collectEvidence(finding: Finding, executions: ExecutionRecord[])
   const recorded = new Map<string, RecordedEvidence>();
   const claims = new Set<string>();
   const commands = new Set<string>();
+  const screenshots: NonNullable<FindingEvidence["screenshots"]> = [];
 
   for (const id of finding.executionIds) {
     const execution = byId.get(id);
@@ -56,6 +60,12 @@ export function collectEvidence(finding: Finding, executions: ExecutionRecord[])
   }
 
   for (const item of finding.evidence) {
+    if (item.type === "screenshot") {
+      if (item.file) {
+        screenshots.push({ file: `evidence/${item.id}.${SCREENSHOT_EXTENSIONS[item.file.contentType]}`, name: item.file.name, caption: item.content });
+      }
+      continue;
+    }
     const execution = (item.executionId ? byId.get(item.executionId) : undefined) ?? executionContaining(item.content, executions);
     if (execution) {
       commands.add(execution.resolvedCommand);
@@ -65,7 +75,7 @@ export function collectEvidence(finding: Finding, executions: ExecutionRecord[])
     }
   }
 
-  return { recorded: [...recorded.values()], claims: [...claims], commands: [...commands] };
+  return { recorded: [...recorded.values()], claims: [...claims], commands: [...commands], screenshots };
 }
 
 /**
@@ -113,6 +123,11 @@ function renderEvidence(evidence: FindingEvidence): string {
   if (evidence.claims.length > 0) {
     parts.push("### Unverified statements", "Reported on the finding, but not found in any recorded tool output:");
     for (const claim of evidence.claims) parts.push(quoted(truncate(claim)));
+  }
+  if (evidence.screenshots?.length) {
+    parts.push("### Screenshots", "Attached by a human; the images are in the mission export:");
+    const tick = (text: string) => oneLine(text).replace(/`/g, "'");
+    parts.push(evidence.screenshots.map((s) => `- \`${tick(s.file)}\` (${tick(s.name)}): ${tick(truncate(s.caption))}`).join("\n"));
   }
   return parts.join("\n\n");
 }

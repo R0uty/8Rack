@@ -30,6 +30,22 @@ interface Run {
   controller?: AbortController;
   /** Set when a waiting order became resumable while this run was going. */
   resumeRequested: boolean;
+  /** Retries and notes sent while this run was going, run in order once its advance ends. */
+  queue: QueuedStep[];
+  /** What the order generating now has printed, so a client that connects mid-run (a page reload)
+   * gets it back. Starts over with each run and each order. */
+  output?: { workOrderId?: string; content: string };
+}
+
+/** The most model output kept per mission for replay - the same as the client's live pane keeps. */
+export const RUN_OUTPUT_LIMIT = 20_000;
+
+/** A hand-started step that arrived during a run. `stillValid` is re-checked when its turn comes: by
+ * then the Director may have started the order itself, or the order may no longer need the note. */
+interface QueuedStep {
+  workOrderId: string;
+  step: RunStep;
+  stillValid: () => boolean;
 }
 
 /** Work done before the Director's own advance - starting one order by hand, or sending guidance. */
@@ -40,19 +56,26 @@ const runs = new Map<string, Run>();
 function getRun(missionId: string): Run {
   let run = runs.get(missionId);
   if (!run) {
-    run = { state: { missionId, status: "idle", updatedAt: Date.now() }, resumeRequested: false };
+    run = { state: { missionId, status: "idle", updatedAt: Date.now() }, resumeRequested: false, queue: [] };
     runs.set(missionId, run);
   }
   return run;
 }
 
-function setState(run: Run, patch: Omit<MissionRunState, "missionId" | "updatedAt" | "startedAt">): void {
-  run.state = { missionId: run.state.missionId, startedAt: run.state.startedAt, ...patch, updatedAt: Date.now() };
+function setState(run: Run, patch: Omit<MissionRunState, "missionId" | "updatedAt" | "startedAt" | "queuedWorkOrderIds">): void {
+  const queued = run.queue.length ? { queuedWorkOrderIds: run.queue.map((q) => q.workOrderId) } : {};
+  run.state = { missionId: run.state.missionId, startedAt: run.state.startedAt, ...patch, ...queued, updatedAt: Date.now() };
   publishMission(run.state.missionId, { type: "run_state", run: run.state });
 }
 
 export function getRunState(missionId: string): MissionRunState {
   return runs.get(missionId)?.state ?? { missionId, status: "idle", updatedAt: Date.now() };
+}
+
+/** What the order generating in this mission's current or last run printed (the tail), for
+ * GET /api/missions/:id/events to replay to a client that connects mid-run. */
+export function getRunOutput(missionId: string): { workOrderId?: string; content: string } | undefined {
+  return runs.get(missionId)?.output;
 }
 
 export function isRunning(missionId: string): boolean {
@@ -84,19 +107,38 @@ async function execute(run: Run, controller: AbortController, step?: RunStep): P
   const setWorkOrder = (id: string) => {
     if (run.state.workOrderId !== id) setState(run, { status: "running", workOrderId: id });
   };
-  const onChunk: ChunkListener = (content) => publishMission(missionId, { type: "chunk", workOrderId: run.state.workOrderId, content });
+  const onChunk: ChunkListener = (content) => {
+    const workOrderId = run.state.workOrderId;
+    const prev = run.output;
+    const kept = prev && prev.workOrderId === workOrderId ? prev.content + content : content;
+    run.output = { workOrderId, content: kept.length > RUN_OUTPUT_LIMIT ? kept.slice(kept.length - RUN_OUTPUT_LIMIT) : kept };
+    publishMission(missionId, { type: "chunk", workOrderId, content });
+  };
 
-  try {
-    if (step) await step({ onChunk, signal, setWorkOrder });
+  const advance = async (): Promise<FactoryAdvanceResult> => {
     let result: FactoryAdvanceResult;
     do {
       run.resumeRequested = false;
       result = await advanceMission(missionId, onChunk, signal, setWorkOrder);
     } while (run.resumeRequested && !signal.aborted);
+    return result;
+  };
+
+  try {
+    if (step) await step({ onChunk, signal, setWorkOrder });
+    let result = await advance();
+    while (run.queue.length && !signal.aborted) {
+      const next = run.queue.shift()!;
+      setState(run, { status: "running", workOrderId: run.state.workOrderId });
+      if (!next.stillValid()) continue;
+      await next.step({ onChunk, signal, setWorkOrder });
+      result = await advance();
+    }
     run.controller = undefined;
     setState(run, settledState(missionId, result));
   } catch (err) {
     run.controller = undefined;
+    run.queue = [];
     if (signal.aborted) {
       setState(run, { status: "blocked", reason: "Stopped. Advance again to continue." });
     } else {
@@ -106,13 +148,21 @@ async function execute(run: Run, controller: AbortController, step?: RunStep): P
   }
 }
 
-/** Starts a run in the background and returns its state. Throws RunInProgressError if one is going. */
-function beginRun(missionId: string, step?: RunStep): MissionRunState {
+/** Starts a run in the background and returns its state. While one is going, a hand-started step
+ * (`queued`) waits its turn in that run; anything else throws RunInProgressError. */
+function beginRun(missionId: string, step?: RunStep, queued?: Omit<QueuedStep, "step">): MissionRunState {
   const run = getRun(missionId);
-  if (run.state.status === "running") throw new RunInProgressError(missionId);
+  if (run.state.status === "running") {
+    if (!step || !queued) throw new RunInProgressError(missionId);
+    run.queue.push({ ...queued, step });
+    setState(run, { status: "running", workOrderId: run.state.workOrderId });
+    return run.state;
+  }
   const controller = new AbortController();
   run.controller = controller;
   run.resumeRequested = false;
+  run.queue = [];
+  run.output = undefined;
   run.state = { missionId, status: "running", startedAt: Date.now(), updatedAt: Date.now() };
   publishMission(missionId, { type: "run_state", run: run.state });
   void execute(run, controller, step);
@@ -130,10 +180,14 @@ export function startWorkOrderRun(missionId: string, workOrderId: string): Missi
   if (!wo || wo.missionId !== missionId) throw new WorkOrderNotFoundError(workOrderId);
   if (wo.status !== "pending") throw new InvalidWorkOrderStateError(`Work order "${workOrderId}" is not pending (status: ${wo.status})`);
   if (!dependenciesSatisfied(wo)) throw new InvalidWorkOrderStateError(`Work order "${workOrderId}" has unmet dependencies`);
-  return beginRun(missionId, async ({ onChunk, signal, setWorkOrder }) => {
-    setWorkOrder(workOrderId);
-    await startWorkOrder(workOrderId, onChunk, signal);
-  });
+  return beginRun(
+    missionId,
+    async ({ onChunk, signal, setWorkOrder }) => {
+      setWorkOrder(workOrderId);
+      await startWorkOrder(workOrderId, onChunk, signal);
+    },
+    { workOrderId, stillValid: () => getWorkOrder(workOrderId)?.status === "pending" && dependenciesSatisfied(getWorkOrder(workOrderId)!) },
+  );
 }
 
 /** Sends a human's note to an order paused on a failed tool request, then lets the Director carry on. */
@@ -144,15 +198,25 @@ export function guideWorkOrderRun(missionId: string, workOrderId: string, note?:
     throw new InvalidWorkOrderStateError(`Work order "${workOrderId}" is not waiting on guidance (status: ${wo.status})`);
   }
   const taskId = wo.orchestratorTaskId;
-  return beginRun(missionId, async ({ onChunk, signal, setWorkOrder }) => {
-    setWorkOrder(workOrderId);
-    await provideGuidance(taskId, note, onChunk, signal);
-    await refreshWorkOrder(workOrderId);
-  });
+  return beginRun(
+    missionId,
+    async ({ onChunk, signal, setWorkOrder }) => {
+      setWorkOrder(workOrderId);
+      await provideGuidance(taskId, note, onChunk, signal);
+      await refreshWorkOrder(workOrderId);
+    },
+    {
+      workOrderId,
+      stillValid: () => {
+        const current = getWorkOrder(workOrderId);
+        return !!current && workOrderNeedsGuidance(current) && current.orchestratorTaskId === taskId;
+      },
+    },
+  );
 }
 
-/** POST /factory/stop. Aborts the generation in progress; its order goes back to pending. A tool
- * that is already running is not touched - it has its own Cancel. */
+/** POST /factory/stop. Aborts the generation in progress; its order goes back to pending, and queued
+ * Retries and notes are dropped. A tool that is already running is not touched - it has its own Cancel. */
 export function stopRun(missionId: string): MissionRunState {
   const run = runs.get(missionId);
   run?.controller?.abort();

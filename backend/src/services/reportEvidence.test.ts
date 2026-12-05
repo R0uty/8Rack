@@ -77,6 +77,17 @@ describe("collectEvidence", () => {
     expect(result.claims).toEqual([]);
   });
 
+  it("lists a human's screenshot as a screenshot, not as an unverified statement", () => {
+    const shot = { id: "ev-1", type: "screenshot" as const, content: "Admin panel", createdAt: 1, file: { name: "admin.png", contentType: "image/png" as const, size: 3 } };
+    const result = collectEvidence(finding({ evidence: [shot] }), []);
+    expect(result.claims).toEqual([]);
+    expect(result.screenshots).toEqual([{ file: "evidence/ev-1.png", name: "admin.png", caption: "Admin panel" }]);
+
+    const section = renderFindingSection(finding(), 1, result, "");
+    expect(section).toContain("### Screenshots");
+    expect(section).toContain("`evidence/ev-1.png`");
+  });
+
   it("treats a link to an execution that doesn't exist as a claim", () => {
     const result = collectEvidence(finding({ evidence: [evidence("80/tcp open", { executionId: "gone" })] }), []);
     expect(result.recorded).toEqual([]);

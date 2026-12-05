@@ -44,7 +44,26 @@ export type EvidenceType =
   | "terminal_output"
   | "tool_result"
   | "agent_reasoning"
-  | "note";
+  | "note"
+  | "screenshot";
+
+/** An image attached to a finding by a human (services/findingEvidence.ts). The bytes are in the
+ * mission's evidence/ folder as `<evidence id>.<ext>`; GET /api/findings/:id/evidence/:evidenceId/file
+ * serves them. */
+/** The extension a stored screenshot gets: `evidence/<evidence id>.<ext>` in the mission's folder. */
+export const SCREENSHOT_EXTENSIONS = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+} as const;
+
+export interface EvidenceFile {
+  /** The uploaded file's base name, for display and download. */
+  name: string;
+  contentType: keyof typeof SCREENSHOT_EXTENSIONS;
+  size: number;
+}
 
 export interface EvidenceItem {
   id: string;
@@ -57,6 +76,8 @@ export interface EvidenceItem {
   /** The ExecutionRecord this evidence item came from, if any (e.g. raw tool output) - completes
    * the same trace's Evidence -> ToolExecution link. */
   executionId?: string;
+  /** Set on a "screenshot" item: the stored image. `content` is its caption (or the file name). */
+  file?: EvidenceFile;
 }
 
 export interface Finding {
@@ -84,8 +105,7 @@ export interface Finding {
   reproductionSteps?: string;
   metadata: Record<string, unknown>;
   /** Structured evidence items, oldest first - HTTP requests/responses, terminal output, tool
-   * results, agent reasoning summaries, or a free-text note. No binary attachment support
-   * (screenshots/files) yet - see "Findings & Evidence System" in docs/history for why. */
+   * results, agent reasoning summaries, a free-text note, or a screenshot a human attached. */
   evidence: EvidenceItem[];
   tags: string[];
   status: FindingStatus;

@@ -1661,3 +1661,45 @@ services the server runs. It's now `src/cli/compliance/harness.ts`, with its tes
 next to the CLI entry (`src/cli/toolCallCompliance.ts`, unchanged, so `npm run compliance` is too).
 Only paths changed: 847 tests pass, and the entry still loads the harness. `services/` now holds only
 what the server runs.
+
+## Factory and data: the TODO section closed (2026-12-05)
+
+Every item under "Factory and data" in `TODO.md` except report generation as the last automatic step,
+which stays deliberately undone (the Director stops at `reporting` and a human generates the report).
+`DEVELOPMENT.md` describes each as it now works; this is what was wrong and what changed.
+
+- **Duplicate assets.** One port showed up as `port 3001/tcp`, `service 3001/tcp:http`, `service 3001`
+  and `service http`. Agent values are now parsed into port/protocol/name and matched against the
+  existing ports and services; a partial value matches only when exactly one fits. Three orchestrator
+  tests changed to expect the canonical `3000/tcp` form.
+- **Bare `localhost`.** `dig +short localhost A` was refused as "no identifiable target" with
+  `localhost` in scope. A whole `localhost` argument (optionally with port or path) is now a target.
+- **Scope by port and path.** Entries with a port or path were accepted but only the host was enforced,
+  and recon on a one-port scope scanned the top 1000. Now enforced: a restricted host needs every
+  contact to fit an entry, and a command naming no port (or `-p-`, `--top-ports`, a range over 1,024)
+  counts as "any port". Out-of-scope entries with a port or path exclude only that.
+- **409 on Retry and guidance during a run.** They now join the running run's queue and run after it,
+  if they still apply then.
+- **Output not replayed after reload.** The runner keeps a 20,000-character tail per run and sends it
+  as a `replay` chunk when a client connects.
+- **Cancelled order left its request in Needs-you.** `cancelTask` cancelled a running run but didn't
+  reject a pending one. The exact path wasn't reproduced (the orchestrator's race checks held in every
+  attempt), so the fix doesn't depend on it: `cancelWorkOrder` rejects every pending request of the
+  order's task afterwards.
+- **Abandoned stdin stayed in memory.** Pending write_file content is capped at 16 MB in total; the
+  oldest waiting requests fail with a note past that. A request failed this way is picked up by the next
+  advance (there's no direct runner notification, to avoid an import cycle).
+- **Screenshots on findings** (POLISH C1): upload, storage under `missions/<id>/evidence/`, display and
+  removal in the finding drawer, listed in reports. Image type from the bytes only; SVG and HTML refused,
+  files served with a sandbox CSP.
+- **Scan Profile composer** (POLISH C2): custom profiles, network tools only, `{target}` in every step,
+  saved globally in `backend/data/scanners/custom-profiles.json`.
+- **Mission export** (POLISH C4): one zip of the mission's folder plus reports as Markdown, written with
+  `node:zlib` rather than a new dependency. Checked with Python's `zipfile.testzip`.
+- **Activity filters** (POLISH C6): by event type and agent, on the dashboard timeline.
+
+Checked live against the dev servers with a throwaway mission (deleted afterwards): a custom profile
+created and deleted, write_file refused as a step, a PNG attached and served as `image/png` with the
+sandbox CSP, an SVG refused, and the export unzipped cleanly with the evidence file in it. The new UI
+(composer, screenshot drawer, export button, filters) is covered by component tests but wasn't clicked
+through in a browser. Backend 919 tests, frontend 310.

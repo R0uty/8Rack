@@ -3,6 +3,7 @@ import { listMissionIds, readMissionJson, writeMissionJson } from "./missionStor
 import { onMissionDeleted } from "./missionManager.js";
 import {
   cancelTask as cancelOrchestratorTask,
+  rejectPendingRequests,
   createTask as createOrchestratorTask,
   getTask,
   resumeTask as resumeOrchestratorTask,
@@ -276,6 +277,9 @@ export function cancelWorkOrder(id: string): WorkOrder {
     } catch {
       // Already finished, or never actually started running - nothing to cancel.
     }
+    // Whether or not the task could still be cancelled, nothing it asked for may stay waiting on a
+    // human once its order is cancelled.
+    rejectPendingRequests(wo.orchestratorTaskId);
   }
   wo.status = "cancelled";
   wo.completedAt = Date.now();

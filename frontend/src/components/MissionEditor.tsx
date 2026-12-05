@@ -236,7 +236,7 @@ export function MissionEditor({ open, mission, onSave, onDelete, onClose }: Miss
 
       <Field
         label="Scope"
-        hint='One target per line - domains, "*.sub.example.com" wildcards, bare IPs, CIDR ranges, or URLs. Tool executions against a target outside this list are automatically blocked. Ports and paths are not enforced yet.'
+        hint='One target per line - domains, "*.sub.example.com" wildcards, bare IPs, CIDR ranges, or URLs. Tool executions against a target outside this list are automatically blocked. A port (10.10.11.5:80) or path (https://host/app) limits that host to it: a scan has to name its ports.'
       >
         <textarea
           placeholder={"example.com\n*.example.com\n10.0.0.0/24"}
@@ -249,7 +249,7 @@ export function MissionEditor({ open, mission, onSave, onDelete, onClose }: Miss
       </Field>
       <ScopeCheck text={form.scope} label="Scope" />
 
-      <Field label="Out of scope" hint="Same format as Scope - checked first, always wins over a broader Scope match.">
+      <Field label="Out of scope" hint="Same format as Scope - checked first, always wins over a broader Scope match. A line with a port or path excludes only that port or path.">
         <textarea
           placeholder="staging.example.com"
           value={form.outOfScope}

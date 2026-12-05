@@ -126,6 +126,9 @@ Key files under `backend/src/services/`:
 | `missionAttention.ts` | Everything on a mission waiting on a human (`GET /api/missions/:id/attention`): tool approvals with tool description/targets/agent text, running tools, orders needing a note, failed orders not yet retried. Feeds the dashboard's Needs-you queue |
 | `setupCheck.ts` | The first-run checklist (`GET /api/setup`): Ollama reachable, each enabled agent's model and the embedding model pulled, which recon tools are missing (with install commands) |
 | `scanRunner.ts` | Scan Profiles - deterministic (non-agent) chained tool runs |
+| `scanProfileStore.ts` | Custom Scan Profiles a human composes (network tools only, `{target}` in every step), saved in `backend/data/scanners/custom-profiles.json` |
+| `findingEvidence.ts` | Screenshots on findings: image type from the bytes, files in `missions/<id>/evidence/` |
+| `missionExport.ts` / `zipWriter.ts` | `GET /api/missions/:id/export`: the mission's folder plus reports as one zip |
 | `reportManager.ts` / `reportEvidence.ts` | Report generation - one Report Writer agent call over a set of selected findings, tracked through a `status` field (`draft/ai_generated/human_review/ready/submitted`). The agent writes only the summary, impact and remediation; evidence and reproduction are built from recorded executions, and anything else on a finding is labelled unverified |
 
 ```

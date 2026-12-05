@@ -28,6 +28,8 @@ backend/data/tools/*
 # MCP tool enable/disable overrides - runtime state, not shipped config
 backend/data/mcp/*
 !backend/data/mcp/.gitkeep
+# Custom scan profiles (services/scanProfileStore.ts) - local, like the tool switches.
+backend/data/scanners/*
 
 # MCP servers (Python) - virtualenvs, build/test output, and the RAG server's index, which embeds
 # chunks of whatever its workspace holds

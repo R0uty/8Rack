@@ -145,9 +145,16 @@ export function extractTargets(args: string[], extraTlds: ReadonlySet<string> = 
     const tld = tldOf(domain);
     if (COMMON_TLDS.has(tld) || extraTlds.has(tld)) targets.add(domain);
   }
+  // localhost has no TLD, so DOMAIN_RE never sees it: with `localhost` in scope, `nmap -sV localhost`
+  // was refused as having no target. Only a whole argument counts, so a flag like --no-localhost-check
+  // isn't one.
+  for (const arg of args) if (LOCALHOST_ARG_RE.test(arg)) targets.add("localhost");
 
   return [...targets];
 }
+
+/** A whole argument that is localhost, optionally with a port or a path. */
+const LOCALHOST_ARG_RE = /^localhost(:\d{1,5})?([/?#]\S*)?$/i;
 
 /** A whole argument that is a host, optionally with a port or a path: "evil.gg", "localhost:3001/api",
  * "2130706433:3001", "ns.evil.gg" (after dig's "@"). */
@@ -294,7 +301,176 @@ export function checkScope(
   const targets = options.hostArguments ? [...new Set([...found, ...extractHostArguments(args)])] : found;
   if (targets.length === 0) return { verdict: "unknown" };
 
-  const offending = targets.filter((t) => isTargetOutOfScope(scope, outOfScope, t));
+  // An out-of-scope entry with a port or path excludes only that port or path (below), not its host.
+  const hostOnlyOut = outOfScope?.filter((entry) => {
+    const parsed = parseScopeEntry(entry);
+    return parsed.port === undefined && parsed.path === undefined;
+  });
+  const offending = targets.filter((t) => isTargetOutOfScope(scope, hostOnlyOut, t));
   if (offending.length > 0) return { verdict: "out_of_scope", offending };
+  const portOrPath = portAndPathOffences(scope ?? [], outOfScope ?? [], args, targets);
+  if (portOrPath.length > 0) return { verdict: "out_of_scope", offending: portOrPath };
   return { verdict: "in_scope", targets };
+}
+
+/** A scope entry's port and path, when it names them: "10.10.11.5:80", "https://app.example.com:8443/shop".
+ * A URL's scheme alone doesn't restrict the port, and its root path doesn't restrict the path - only
+ * what is written explicitly does. `host` is what matchesEntry compares (the entry itself for a URL). */
+interface ScopeEntryParts {
+  host: string;
+  port?: number;
+  path?: string;
+}
+
+function parseScopeEntry(entry: string): ScopeEntryParts {
+  const e = normalizeHost(entry);
+  if (e.startsWith("http://") || e.startsWith("https://")) {
+    try {
+      const url = new URL(e);
+      const path = url.pathname.replace(/\/+$/, "");
+      return { host: e, port: url.port ? Number(url.port) : undefined, path: path ? path : undefined };
+    } catch {
+      return { host: e };
+    }
+  }
+  const hostPort = e.match(/^([a-z0-9.*-]+):(\d{1,5})$/);
+  if (hostPort && !isIPv6(e)) return { host: hostPort[1], port: Number(hostPort[2]) };
+  return { host: e };
+}
+
+/** One place a request reaches on a host: a port (or "any" for a scan that names none), and a path
+ * when it's a URL. */
+interface Contact {
+  port: number | "any";
+  path?: string;
+}
+
+/** Port flags of the scanners that take a list (nmap, naabu, masscan). */
+const PORT_FLAGS = new Set(["-p", "--ports", "-port", "--port"]);
+const PORT_SPEC_RE = /^(?:[TUS]:)?\d{1,5}(?:-\d{1,5})?(?:,(?:[TUS]:)?\d{1,5}(?:-\d{1,5})?)*$/i;
+
+/** The ports a request names with a port flag, or "any" when it names none, scans all of them (-p-),
+ * or picks them itself (--top-ports). */
+function namedPorts(args: string[]): number[] | "any" {
+  const ports: number[] = [];
+  let unbounded = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "-p-" || /^--top-ports/.test(arg)) {
+      unbounded = true;
+      continue;
+    }
+    let spec: string | undefined;
+    const eq = arg.match(/^(--?[a-z]+)=(.+)$/i);
+    if (eq && PORT_FLAGS.has(eq[1])) spec = eq[2];
+    else if (PORT_FLAGS.has(arg)) spec = args[i + 1];
+    else if (/^-p\d/.test(arg)) spec = arg.slice(2);
+    if (spec === undefined) continue;
+    if (spec === "-") {
+      unbounded = true;
+      continue;
+    }
+    if (!PORT_SPEC_RE.test(spec)) continue;
+    for (const part of spec.split(",")) {
+      const [lo, hi] = part.replace(/^[TUS]:/i, "").split("-").map(Number);
+      const top = hi ?? lo;
+      // A wide range can only fit an entry list that covers it; past 1024 ports, treat it as "any".
+      if (top - lo > 1024) {
+        unbounded = true;
+        continue;
+      }
+      for (let p = lo; p <= top; p++) ports.push(p);
+    }
+  }
+  return unbounded || ports.length === 0 ? "any" : ports;
+}
+
+/** Everywhere this request reaches `host`: each URL on it, each host:port argument, and - when the host
+ * also appears as a bare name - the ports named with a port flag. */
+function contactsFor(host: string, args: string[], extraTlds: ReadonlySet<string>): Contact[] {
+  const contacts: Contact[] = [];
+  const rest: string[] = [];
+  for (const arg of args) {
+    let remaining = arg;
+    for (const match of arg.matchAll(URL_RE)) {
+      try {
+        const url = new URL(match[0]);
+        const urlHost = normalizeHost(url.hostname);
+        if (urlHost === host) {
+          const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+          contacts.push({ port, path: url.pathname || "/" });
+        }
+        remaining = remaining.replace(match[0], " ");
+      } catch {
+        // Not a usable URL - left for the bare-name reading below.
+      }
+    }
+    const hostPort = remaining.match(/^([a-z0-9.-]+):(\d{1,5})(?:[/?#]\S*)?$/i);
+    if (hostPort && normalizeHost(hostPort[1]) === host) {
+      contacts.push({ port: Number(hostPort[2]) });
+      continue;
+    }
+    rest.push(remaining);
+  }
+  const bare = extractTargets(rest, extraTlds).includes(host) || extractHostArguments(rest).map(normalizeHost).includes(host);
+  if (bare) {
+    const ports = namedPorts(args);
+    if (ports === "any") contacts.push({ port: "any" });
+    else for (const port of ports) contacts.push({ port });
+  }
+  return contacts;
+}
+
+/** True if `path` is `prefix` or below it, segment by segment ("/shop" covers "/shop/item", not "/shopping"). */
+function pathWithin(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`);
+}
+
+/**
+ * The port and path half of the scope check, for hosts that passed the host check. A host is restricted
+ * when every scope entry naming it carries a port or a path; then each place the request reaches on it
+ * must fit one of those entries. A scan that names no port reaches the scanner's defaults, so it fits
+ * only an entry without a port. An out-of-scope entry with a port or path excludes just that, and a scan
+ * that names no port may reach an excluded one.
+ */
+function portAndPathOffences(scope: string[], outOfScope: string[], args: string[], targets: string[]): string[] {
+  const extraTlds = tldsFromEntries([...scope, ...outOfScope]);
+  const scopeParts = scope.map(parseScopeEntry);
+  const outParts = outOfScope.map(parseScopeEntry).filter((e) => e.port !== undefined || e.path !== undefined);
+  const offences: string[] = [];
+  for (const target of targets) {
+    const host = normalizeHost(target);
+    const entries = scopeParts.filter((e) => matchesEntry(host, e.host));
+    const restricted = entries.length > 0 && entries.every((e) => e.port !== undefined || e.path !== undefined);
+    const excluded = outParts.filter((e) => matchesEntry(host, e.host));
+    if (!restricted && excluded.length === 0) continue;
+
+    for (const c of contactsFor(host, args, extraTlds)) {
+      const allowed =
+        !restricted ||
+        entries.some(
+          (e) =>
+            (e.port === undefined || e.port === c.port) &&
+            (e.path === undefined || (c.path !== undefined && pathWithin(c.path, e.path))),
+        );
+      const hit = excluded.find(
+        (e) =>
+          (e.port === undefined || c.port === "any" || e.port === c.port) &&
+          (e.path === undefined ? e.port !== undefined : c.path !== undefined && pathWithin(c.path, e.path)),
+      );
+      if (allowed && !hit) continue;
+      offences.push(describeOffence(host, c, entries, restricted));
+      break;
+    }
+  }
+  return offences;
+}
+
+function describeOffence(host: string, c: Contact, entries: ScopeEntryParts[], restricted: boolean): string {
+  const where = c.port === "any" ? `${host} (no port named)` : `${host}:${c.port}${c.path ?? ""}`;
+  if (!restricted) return `${where} - excluded by out-of-scope`;
+  const ports = [...new Set(entries.map((e) => e.port).filter((p) => p !== undefined))];
+  const paths = [...new Set(entries.map((e) => e.path).filter((p) => p !== undefined))];
+  const allowed = [ports.length ? `port ${ports.join(", ")}` : "", paths.length ? `path ${paths.join(", ")}` : ""].filter(Boolean).join("; ");
+  return `${where} - scope allows only ${allowed} on this host`;
 }

@@ -1,4 +1,4 @@
-import type { ScanPreview, ScanProfile, ScanRun } from "../types/scanner";
+import type { ScanPreview, ScanProfile, ScanProfileInput, ScanRun } from "../types/scanner";
 import { ApiError, apiFetch, readNdjsonStream, throwForErrorResponse } from "./httpClient";
 
 export async function fetchScanProfiles(): Promise<ScanProfile[]> {
@@ -93,4 +93,41 @@ export async function cancelScan(missionId: string, scanId: string): Promise<Sca
   const data = (await res.json().catch(() => null)) as { scan?: ScanRun } | null;
   if (!data?.scan) throw new ApiError("Received an invalid response from the server", 502);
   return data.scan;
+}
+
+/** The tool names a custom profile's step can use (GET /api/scanners' `tools`). */
+export async function fetchComposableTools(): Promise<string[]> {
+  const res = await apiFetch("/api/scanners");
+  if (!res.ok) await throwForErrorResponse(res);
+  const data = (await res.json().catch(() => null)) as { tools?: string[] } | null;
+  if (!data?.tools) throw new ApiError("Received an invalid response from the server", 502);
+  return data.tools;
+}
+
+async function unwrapProfile(res: Response): Promise<ScanProfile> {
+  if (!res.ok) await throwForErrorResponse(res);
+  const data = (await res.json().catch(() => null)) as { profile?: ScanProfile } | null;
+  if (!data?.profile) throw new ApiError("Received an invalid response from the server", 502);
+  return data.profile;
+}
+
+export async function createScanProfile(input: ScanProfileInput): Promise<ScanProfile> {
+  return unwrapProfile(
+    await apiFetch("/api/scanners", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+  );
+}
+
+export async function updateScanProfile(id: string, input: ScanProfileInput): Promise<ScanProfile> {
+  return unwrapProfile(
+    await apiFetch(`/api/scanners/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
+export async function deleteScanProfile(id: string): Promise<void> {
+  const res = await apiFetch(`/api/scanners/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) await throwForErrorResponse(res);
 }

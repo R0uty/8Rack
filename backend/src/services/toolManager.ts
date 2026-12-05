@@ -24,6 +24,10 @@ const runningControllers = new Map<string, AbortController>();
 /** stdin content for a pending execution, keyed by execution id — kept out of ExecutionRecord so
  * potentially large/sensitive write_file content doesn't linger in the (listable) history. */
 const pendingStdin = new Map<string, string>();
+/** The most write_file content kept in memory for requests waiting on a human. Past it, the oldest
+ * such request fails (evictPendingStdin): a request nobody approves or rejects otherwise held its
+ * content until the mission was deleted or the backend restarted. */
+export const MAX_PENDING_STDIN_BYTES = 16 * 1024 * 1024;
 
 const MAX_HISTORY = 200;
 const EXECUTIONS_FILE = "executions.json";
@@ -160,6 +164,29 @@ function recoverInterruptedExecution(record: ExecutionRecord): ExecutionRecord {
       : "The backend restarted before this was confirmed, and its stdin content was lost.",
   );
   return record;
+}
+
+/** Keeps waiting write_file content under MAX_PENDING_STDIN_BYTES by failing the oldest waiting
+ * requests that carry some - the same end as content lost to a restart (recoverInterruptedExecution):
+ * a failed run pauses its task for a human, where confirming it would have written an empty file.
+ * Map order is insertion order, so the first entries are the oldest. */
+function evictPendingStdin(): void {
+  let total = 0;
+  for (const content of pendingStdin.values()) total += Buffer.byteLength(content, "utf8");
+  for (const [id, content] of pendingStdin) {
+    if (total <= MAX_PENDING_STDIN_BYTES || pendingStdin.size <= 1) break;
+    total -= Buffer.byteLength(content, "utf8");
+    pendingStdin.delete(id);
+    const record = executions.get(id);
+    if (record?.status !== "pending_confirmation") continue;
+    record.status = "failed";
+    record.finishedAt = Date.now();
+    record.result = failedResult(
+      "Dropped while waiting for approval: more write_file content was waiting than 8Rack keeps in memory " +
+        `(${MAX_PENDING_STDIN_BYTES / (1024 * 1024)} MB). Ask the agent to write it again.`,
+    );
+    void persistExecutions(record.missionId).catch((err) => console.error("[tools] persist failed:", err));
+  }
 }
 
 /** Agent-controlled argv can carry ANSI escapes and newlines - harmless to the argv-based spawn, but
@@ -358,7 +385,10 @@ export async function requestExecution(body: ToolRequestBody): Promise<Execution
     mcp: { serverId: mcpTool.serverId, toolName: mcpTool.toolName },
   };
   executions.set(record.id, record);
-  if (stdin !== undefined) pendingStdin.set(record.id, stdin);
+  if (stdin !== undefined) {
+    pendingStdin.set(record.id, stdin);
+    evictPendingStdin();
+  }
   trimHistory(record.missionId);
   await persistExecutions(record.missionId);
 

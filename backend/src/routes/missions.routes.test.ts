@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startTestServer, type TestServer } from "../test-utils/httpHarness.js";
 import { createMission, deleteMission, getMission, updateMission } from "../services/missionManager.js";
-import { stopRun } from "../services/missionRunner.js";
+import { getRunOutput, getRunState, stopRun } from "../services/missionRunner.js";
+import { exportMission } from "../services/missionExport.js";
+import { MissionNotFoundError } from "../services/errors.js";
 import type { Mission } from "../types/mission.js";
 
 vi.mock("../services/missionManager.js", () => ({
@@ -14,6 +16,7 @@ vi.mock("../services/missionManager.js", () => ({
 }));
 vi.mock("../services/activityLog.js", () => ({ logActivity: vi.fn(), listActivity: vi.fn(() => []) }));
 vi.mock("../services/missionRunner.js", () => ({
+  getRunOutput: vi.fn(),
   getRunState: vi.fn(),
   startRun: vi.fn(),
   stopRun: vi.fn(),
@@ -21,6 +24,8 @@ vi.mock("../services/missionRunner.js", () => ({
   guideWorkOrderRun: vi.fn(),
   resumeAfterExecution: vi.fn(),
 }));
+
+vi.mock("../services/missionExport.js", () => ({ exportMission: vi.fn() }));
 
 const M1 = "11111111-1111-4111-8111-111111111111";
 const mission = (overrides: Partial<Mission> = {}): Mission => ({ id: M1, name: "Acme", notes: "", createdAt: 1, ...overrides });
@@ -73,5 +78,47 @@ describe("/api/missions", () => {
     const res = await server.request("POST", "/api/missions", { name: "x" }, { Origin: "https://evil.example" });
     expect(res.status).toBe(403);
     expect(createMission).not.toHaveBeenCalled();
+  });
+});
+
+describe("/api/missions/:id/events", () => {
+  it("replays what the running order has printed so far to a client that connects mid-run", async () => {
+    vi.mocked(getMission).mockResolvedValue(mission());
+    vi.mocked(getRunState).mockReturnValue({ missionId: M1, status: "running", workOrderId: "wo-7", updatedAt: 1 });
+    vi.mocked(getRunOutput).mockReturnValue({ workOrderId: "wo-7", content: "Scanning ports" });
+
+    const lines = await server.readLines(`/api/missions/${M1}/events`, 2);
+
+    expect(lines[0]).toMatchObject({ type: "run_state", run: { status: "running" } });
+    expect(lines[1]).toEqual({ type: "chunk", workOrderId: "wo-7", content: "Scanning ports", replay: true });
+  });
+
+  it("replays nothing when no run is going", async () => {
+    vi.mocked(getMission).mockResolvedValue(mission());
+    vi.mocked(getRunState).mockReturnValue({ missionId: M1, status: "idle", updatedAt: 1 });
+    vi.mocked(getRunOutput).mockReturnValue({ workOrderId: "wo-7", content: "old output" });
+
+    const lines = await server.readLines(`/api/missions/${M1}/events`, 1);
+
+    expect(lines).toEqual([expect.objectContaining({ type: "run_state" })]);
+    expect(getRunOutput).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/missions/:id/export", () => {
+  it("sends the mission's zip as a download", async () => {
+    vi.mocked(exportMission).mockResolvedValue({ filename: "acme-2026-12-05.zip", zip: Buffer.from("PK zip") });
+
+    const res = await server.request("GET", `/api/missions/${M1}/export`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/zip");
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="acme-2026-12-05.zip"');
+    expect(res.body).toBe("PK zip");
+  });
+
+  it("404s for a mission that doesn't exist", async () => {
+    vi.mocked(exportMission).mockRejectedValue(new MissionNotFoundError(M1));
+    expect((await server.request("GET", `/api/missions/${M1}/export`)).status).toBe(404);
   });
 });

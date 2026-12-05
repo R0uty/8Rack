@@ -17,6 +17,8 @@ import {
   searchFindings,
   updateFinding,
   validateFinding,
+  attachEvidence,
+  detachEvidence,
 } from "./findingsManager.js";
 import { queryNvd } from "./cveLookup.js";
 import { FindingNotFoundError } from "./errors.js";
@@ -421,6 +423,31 @@ describe("evidence", () => {
     expect(finding.evidence.length).toBeLessThanOrEqual(20);
     expect(finding.evidence.at(-1)?.content).toBe("evidence-25");
     expect(finding.evidence.some((e) => e.content === "evidence-0")).toBe(false);
+  });
+
+  it("never drops a screenshot to make room - its file would be left with nothing pointing at it", async () => {
+    const missionId = randomUUID();
+    const base = { type: "technology" as const, severity: "info" as const, title: "nginx", description: "d", target: "example.com", value: "nginx" };
+    let finding = await createFinding(missionId, { ...base, evidence: "evidence-0" });
+    const shot = { id: randomUUID(), type: "screenshot" as const, content: "shot", createdAt: 1, file: { name: "a.png", contentType: "image/png" as const, size: 3 } };
+    await attachEvidence(finding.id, shot);
+    for (let i = 1; i <= 25; i++) finding = await createFinding(missionId, { ...base, evidence: `evidence-${i}` });
+
+    expect(finding.evidence.some((e) => e.id === shot.id)).toBe(true);
+    expect(finding.evidence.length).toBeLessThanOrEqual(20);
+  });
+
+  it("attaches and detaches an item by id, and throws for an unknown finding", async () => {
+    const finding = await createFinding(randomUUID(), { type: "technology", severity: "info", title: "t", description: "d", target: "x.com", value: "v" });
+    const item = { id: randomUUID(), type: "screenshot" as const, content: "same caption", createdAt: 1 };
+
+    await attachEvidence(finding.id, item);
+    await attachEvidence(finding.id, { ...item, id: randomUUID() }); // same caption still attaches
+    expect(finding.evidence.filter((e) => e.type === "screenshot")).toHaveLength(2);
+
+    const after = await detachEvidence(finding.id, item.id);
+    expect(after.evidence.some((e) => e.id === item.id)).toBe(false);
+    await expect(attachEvidence("nope", item)).rejects.toBeInstanceOf(FindingNotFoundError);
   });
 });
 

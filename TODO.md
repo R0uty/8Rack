@@ -27,30 +27,6 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
 
 ## Factory and data
 
-- [ ] **Duplicate assets under different names.** One port showed up as `port 3001/tcp`,
-      `service 3001/tcp:http`, `service 3001` and `service http`. Normalize agent `upsert_asset` values
-      against the parser-recorded port/service assets.
-- [ ] **A bare `localhost` isn't a target to the scope matcher.** With `localhost` in scope, `dig +short
-      localhost A` was refused as "no identifiable target" (2026-12-05); `127.0.0.1` works.
-- [ ] **Scope by port and path.** Scope entries with a port or path are accepted, but only the host is
-      enforced. The editor warns on each such line. Seen live: with rules naming one port, recon scanned
-      the top 1000.
-- [ ] **Retry and guidance get a 409 while a run is going**, instead of queueing behind it.
-- [ ] **Model output printed before a page reload isn't replayed.** Keep a server-side tail per
-      running work order and send it when a client connects.
-- [ ] **Cancelling a work order leaves its pending tool request in the Needs-you queue** (seen
-      2026-12-05: a cancelled order's `nmap` stayed `pending_confirmation` until rejected by hand).
-      `cancelTask` cancels a running run but doesn't reject a pending one.
-- [ ] **Abandoned `pending_confirmation` executions keep their stdin in memory**
-      (`toolManager.ts#pendingStdin`) until the mission is deleted or the backend restarts. A large
-      `write_file` payload stays resident.
-- [ ] **Binary evidence (screenshots)** on findings (POLISH C1): an upload endpoint and a storage
-      directory under the mission.
-- [ ] **A Scan Profile composer** (POLISH C2). The four profiles are hardcoded in
-      `scanners/builtins.ts`.
-- [ ] **Mission export**: a zip of the mission's files and evidence, for archiving or submission
-      (POLISH C4).
-- [ ] **Activity timeline filters**, by event type and agent (POLISH C6).
 - [ ] **Report generation as the last automatic step:** deliberately not done. The Director stops at
       `reporting` and a human generates the report. Revisit only if that changes.
 

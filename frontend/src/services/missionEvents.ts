@@ -42,8 +42,9 @@ export function dispatchMissionEvent(missionId: string, event: MissionStreamEven
       return { ...prev, run: event.run, ...(restarted ? { output: "", outputWorkOrderId: undefined } : {}) };
     });
   } else if (event.type === "chunk") {
+    // A replay is everything the order has printed so far (sent on connect), so it replaces the pane.
     updateLive(missionId, (prev) =>
-      prev.outputWorkOrderId === event.workOrderId
+      prev.outputWorkOrderId === event.workOrderId && !event.replay
         ? { ...prev, output: tail(prev.output + event.content) }
         : { ...prev, output: tail(event.content), outputWorkOrderId: event.workOrderId },
     );

@@ -41,6 +41,19 @@ describe("useMissionLive", () => {
     expect(result.current).toMatchObject({ output: "c", outputWorkOrderId: "w2" });
   });
 
+  it("replaces the output with a replayed tail instead of appending it", () => {
+    const { result } = renderHook(() => useMissionLive("m1"));
+    act(() => {
+      dispatchMissionEvent("m1", { type: "run_state", run: { missionId: "m1", status: "running", updatedAt: 1 } });
+      dispatchMissionEvent("m1", { type: "chunk", workOrderId: "w1", content: "Scanning ports" });
+      dispatchMissionEvent("m1", { type: "chunk", workOrderId: "w1", content: "Scanning ports", replay: true });
+    });
+    expect(result.current.output).toBe("Scanning ports");
+
+    act(() => dispatchMissionEvent("m1", { type: "chunk", workOrderId: "w1", content: " 1-1000" }));
+    expect(result.current.output).toBe("Scanning ports 1-1000");
+  });
+
   it("keeps only the tail of a long model output", () => {
     const { result } = renderHook(() => useMissionLive("m1"));
     act(() => {

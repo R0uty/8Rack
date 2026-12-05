@@ -105,7 +105,21 @@ function defaultEvidenceType(source: Finding["source"]): EvidenceType {
 function pushEvidence(finding: Finding, item: Omit<EvidenceItem, "id">): void {
   if (finding.evidence.some((e) => e.content === item.content)) return;
   finding.evidence.push({ id: randomUUID(), ...item });
-  if (finding.evidence.length > EVIDENCE_MAX_ITEMS) finding.evidence.splice(0, finding.evidence.length - EVIDENCE_MAX_ITEMS);
+  trimEvidence(finding);
+}
+
+/** Keeps at most EVIDENCE_MAX_ITEMS, dropping the oldest - but never a screenshot, whose file in the
+ * mission's evidence/ folder would be left with nothing pointing at it (findingEvidence.ts caps those). */
+function trimEvidence(finding: Finding): void {
+  let excess = finding.evidence.length - EVIDENCE_MAX_ITEMS;
+  if (excess <= 0) return;
+  finding.evidence = finding.evidence.filter((e) => {
+    if (excess > 0 && e.type !== "screenshot") {
+      excess--;
+      return false;
+    }
+    return true;
+  });
 }
 
 function computeDedupeKey(f: { missionId: string; type: FindingType; target: string; value: string }): string {
@@ -461,6 +475,27 @@ export async function validateFinding(
     verdict,
     agentId,
   });
+  return finding;
+}
+
+/** Adds a ready-made evidence item (a screenshot from findingEvidence.ts) as it is - no content dedup,
+ * since two screenshots can share a caption. */
+export async function attachEvidence(findingId: string, item: EvidenceItem): Promise<Finding> {
+  const finding = findings.get(findingId);
+  if (!finding) throw new FindingNotFoundError(findingId);
+  finding.evidence.push(item);
+  trimEvidence(finding);
+  finding.updatedAt = Date.now();
+  await persistFindings(finding.missionId);
+  return finding;
+}
+
+export async function detachEvidence(findingId: string, evidenceId: string): Promise<Finding> {
+  const finding = findings.get(findingId);
+  if (!finding) throw new FindingNotFoundError(findingId);
+  finding.evidence = finding.evidence.filter((e) => e.id !== evidenceId);
+  finding.updatedAt = Date.now();
+  await persistFindings(finding.missionId);
   return finding;
 }
 
