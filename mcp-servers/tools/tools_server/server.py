@@ -21,9 +21,17 @@ from .runner import CommandResult, resolve_executable, run_command
 INSTALLED_META_KEY = "8rack/installed"
 
 
-def _make_handler(spec: CommandSpec, settings: Settings) -> Callable[[list[str] | None], Awaitable[CommandResult]]:
-    async def handler(args: list[str] | None = None) -> CommandResult:
-        return await run_command(spec, args or [], settings)
+def _make_handler(spec: CommandSpec, settings: Settings) -> Callable[..., Awaitable[CommandResult]]:
+    if spec.stdin_param is None:
+
+        async def handler(args: list[str] | None = None) -> CommandResult:
+            return await run_command(spec, args or [], settings)
+
+    else:
+        # One extra string parameter, piped to stdin. The SDK builds the tool's input schema from the
+        # signature, so it's named `content` here; validate_catalog only allows that name for now.
+        async def handler(args: list[str] | None = None, content: str = "") -> CommandResult:
+            return await run_command(spec, args or [], settings, stdin=content.encode("utf-8"))
 
     handler.__name__ = spec.id
     return handler

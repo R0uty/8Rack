@@ -119,6 +119,9 @@ whole process group is killed.
 | Content discovery | ffuf, feroxbuster, gobuster, arjun |
 | Vulnerability scanners | nuclei, nikto, sqlmap, dalfox, wpscan |
 | TLS | sslscan |
+| Web | http_request (one request, headers shown, 15 s), curl |
+| DNS | nslookup |
+| Workspace files | read_file (cat), write_file (tee, content on stdin), list_directory (ls -la), search_files (find), grep |
 
 Each has a parser in 8Rack (`backend/src/parsers/`), which reads the output format the tool's fixed
 default arguments produce. Install the ones you want on this host. On Kali all but three are an
@@ -138,7 +141,13 @@ the catalog):
 - naabu: `-nmap-cli`;
 - whatweb: `--custom-plugin`;
 - wpscan: password attacks;
-- dalfox: `server` mode.
+- dalfox: `server` mode;
+- curl and http_request: `-K`/`--config`, and changing `--proto`/`--proto-redir`. Both always run with
+  `--proto =http,https --proto-redir =http,https`, so a `file://` URL can't read this host's disk;
+- search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls` options
+  that write files.
+
+**write_file** takes a second parameter, `content`, piped to `tee`'s stdin; its folder must already exist.
 
 **Wordlists** have to be inside `TOOLS_WORKSPACE_ROOT`, for example `wordlists/common.txt`. A
 symlink out of it is refused like any other path outside, so copy the lists in rather than linking

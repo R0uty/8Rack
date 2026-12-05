@@ -68,7 +68,7 @@ def resolve_executable(spec: CommandSpec) -> str | None:
     )
 
 
-async def run_command(spec: CommandSpec, args: list[str], settings: Settings) -> CommandResult:
+async def run_command(spec: CommandSpec, args: list[str], settings: Settings, stdin: bytes | None = None) -> CommandResult:
     if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
         raise ToolError("arguments must be an array of strings")
 
@@ -87,11 +87,12 @@ async def run_command(spec: CommandSpec, args: list[str], settings: Settings) ->
 
     started = time.monotonic()
     # New session so the whole process tree can be killed on timeout or when the client goes away -
-    # as 8Rack's toolExecutor does. stdin is closed so a tool waiting on input can't hang forever.
+    # as 8Rack's toolExecutor does. stdin is closed unless the tool takes content (write_file), so a
+    # tool waiting on input can't hang forever.
     proc = await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(settings.workspace_root),
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -100,7 +101,7 @@ async def run_command(spec: CommandSpec, args: list[str], settings: Settings) ->
     timed_out = False
     try:
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            stdout, stderr = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
         except asyncio.TimeoutError:
             timed_out = True
             _kill_group(proc)

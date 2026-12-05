@@ -25,3 +25,38 @@ def test_naabu_cant_run_nmap_as_a_command():
 def test_an_empty_blocked_argument_is_a_catalog_error():
     with pytest.raises(CatalogError, match="empty blocked argument"):
         validate_catalog((CommandSpec(id="x", description="x", executable="echo", blocked_args=("",)),))
+
+
+MOVED_TOOLS = ("http_request", "curl", "nslookup", "read_file", "write_file", "list_directory", "search_files", "grep")
+
+
+def _spec(tool_id):
+    return next(spec for spec in default_catalog() if spec.id == tool_id)
+
+
+def test_every_moved_tool_is_listed():
+    ids = {spec.id for spec in default_catalog()}
+    for tool in MOVED_TOOLS:
+        assert tool in ids
+
+
+def test_find_cant_run_or_delete():
+    find = _spec("search_files")
+    for flag in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"):
+        assert blocked_arg(find, [".", flag, "x"]) == flag
+    assert blocked_arg(find, [".", "-name", "*.txt"]) is None
+
+
+def test_curl_cant_read_a_config_or_leave_http():
+    for tool in ("curl", "http_request"):
+        spec = _spec(tool)
+        assert blocked_arg(spec, ["-K", "x"]) == "-K"
+        assert blocked_arg(spec, ["--config=x", "https://example.com"]) == "--config=x"
+        # Only http(s), for the first request and any redirect: a file:// URL never reaches the disk.
+        assert spec.default_args[:4] == ("--proto", "=http,https", "--proto-redir", "=http,https")
+        assert blocked_arg(spec, ["--proto", "=all"]) == "--proto"
+
+
+def test_write_file_takes_its_content_on_stdin():
+    assert _spec("write_file").stdin_param == "content"
+    assert all(spec.stdin_param is None for spec in default_catalog() if spec.id != "write_file")
