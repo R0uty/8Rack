@@ -52,6 +52,9 @@ export interface Mission {
    * broad `scope` entry (e.g. a carved-out subdomain). Checked before `scope`. */
   outOfScope?: string[];
   rules?: string;
+  /** IP addresses this mission's scans must come from - the ones registered with the program, if it
+   * asks for that. An approval card flags a run whose tool server reports another address. */
+  sourceAddresses?: string[];
   startDate?: number;
   status?: MissionStatus;
 }

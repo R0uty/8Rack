@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MissionEditor } from "./MissionEditor";
 import type { Mission } from "../types/mission";
 
 function mission(overrides: Partial<Mission> = {}): Mission {
   return { id: "p1", name: "Acme", notes: "", createdAt: 0, ...overrides };
+}
+
+/** The sheet moves focus into itself on the next animation frame (ui/Sheet.tsx). Typing before that
+ * frame lets it land mid-word on a loaded machine and send the rest of the keys to another field. */
+async function sheetFocusSettled() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
 
 function setup(overrides: Partial<React.ComponentProps<typeof MissionEditor>> = {}) {
@@ -40,6 +46,7 @@ describe("MissionEditor", () => {
     const { onSave } = setup();
     const user = userEvent.setup();
 
+    await sheetFocusSettled();
     await user.type(screen.getByLabelText("Scope"), "example.com\n\n *.example.com \n");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -47,6 +54,17 @@ describe("MissionEditor", () => {
       "p1",
       expect.objectContaining({ scope: ["example.com", "*.example.com"] }),
     );
+  });
+
+  it("saves the registered source addresses, one per line", async () => {
+    const { onSave } = setup();
+    const user = userEvent.setup();
+
+    await sheetFocusSettled();
+    await user.type(screen.getByLabelText("Registered source addresses"), "203.0.113.7\n\n");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSave).toHaveBeenCalledWith("p1", expect.objectContaining({ sourceAddresses: ["203.0.113.7"] }));
   });
 
   it("omits scope/outOfScope/rules/description/status entirely when left blank", async () => {
@@ -67,6 +85,7 @@ describe("MissionEditor", () => {
     expect(screen.getByRole("button", { name: "Create mission" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
 
+    await sheetFocusSettled();
     await user.type(screen.getByLabelText("Name"), "New one");
     await user.type(screen.getByLabelText("Scope"), "example.com");
     await user.click(screen.getByRole("button", { name: "Create mission" }));
@@ -130,6 +149,7 @@ describe("MissionEditor", () => {
   it("shows how each scope line is read while typing", async () => {
     setup();
     const user = userEvent.setup();
+    await sheetFocusSettled();
     await user.type(screen.getByLabelText("Scope"), "10.0.0.0/24\nexample.com/admin");
     const check = screen.getByRole("list", { name: "How Scope is read" });
     expect(check).toHaveTextContent("256 addresses");

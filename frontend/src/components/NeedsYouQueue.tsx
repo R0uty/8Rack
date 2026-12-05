@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, MessageSquare, RotateCcw, ShieldCheck, Square, X } from "lucide-react";
 import { cancelExecution, confirmExecution, rejectExecution } from "../services/toolsApi";
 import { createWorkOrder, guideWorkOrder, startWorkOrder } from "../services/workOrdersApi";
+import { LIVE_OUTPUT_LIMIT, subscribeMissionEvents } from "../services/missionEvents";
 import { useAppNav } from "../lib/appNav";
 import { agentName } from "../lib/agentName";
 import { needsYouCount } from "../lib/attention";
@@ -50,7 +51,7 @@ function ApprovalCard({ item, missionName, agents, busy, onApprove, onReject }: 
   onApprove: () => void;
   onReject: () => void;
 }) {
-  const { execution, tool, targets, workOrder, agentText } = item;
+  const { execution, tool, targets, workOrder, agentText, source } = item;
   return (
     <GlassPanel padding="md" className="flex flex-col gap-2 border-warning/30">
       <CardHeader label="Requires approval" tone="text-warning" agent={agentName(agents, execution.agentId)} />
@@ -72,7 +73,20 @@ function ApprovalCard({ item, missionName, agents, busy, onApprove, onReject }: 
         <dd className="font-mono text-text">{targets.length ? targets.join(", ") : "none found in the arguments"}</dd>
         <dt className="text-muted">Mission</dt>
         <dd className="text-text">{missionName}</dd>
+        {source && (
+          <>
+            <dt className="text-muted">From</dt>
+            <dd className="font-mono text-text">{source.address ?? "not reported by the tool server"}</dd>
+          </>
+        )}
       </dl>
+      {source?.mismatch && (
+        <p className="flex items-center gap-1 text-[11px] text-warning">
+          <AlertTriangle size={11} aria-hidden />
+          {source.address ? `${source.address} isn't` : "The tool server doesn't say whether this is"} an address this mission
+          registered ({source.registered.join(", ")})
+        </p>
+      )}
       {execution.scopeWarning ? (
         <p className="flex items-center gap-1 text-[11px] text-warning">
           <AlertTriangle size={11} aria-hidden />
@@ -93,6 +107,41 @@ function ApprovalCard({ item, missionName, agents, busy, onApprove, onReject }: 
         </Button>
       </div>
     </GlassPanel>
+  );
+}
+
+/** A running tool's output: what it had printed when the queue loaded, then each `tool_output` event
+ * for it from the mission's event stream. The end only, like the model output pane. */
+function LiveToolOutput({ missionId, executionId, initial }: { missionId: string; executionId: string; initial?: string }) {
+  const [output, setOutput] = useState(initial ?? "");
+  const pane = useRef<HTMLPreElement>(null);
+
+  useEffect(
+    () =>
+      subscribeMissionEvents((id, event) => {
+        if (id !== missionId || event.type !== "tool_output" || event.executionId !== executionId) return;
+        setOutput((prev) => {
+          const next = prev + event.content;
+          return next.length > LIVE_OUTPUT_LIMIT ? next.slice(next.length - LIVE_OUTPUT_LIMIT) : next;
+        });
+      }),
+    [missionId, executionId],
+  );
+
+  // Follow the end, as a terminal does.
+  useEffect(() => {
+    if (pane.current) pane.current.scrollTop = pane.current.scrollHeight;
+  }, [output]);
+
+  if (!output) return <p className="text-[11px] text-muted">Waiting for output from the tool server…</p>;
+  return (
+    <pre
+      ref={pane}
+      aria-label="Output so far"
+      className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-2 px-2.5 py-2 font-mono text-[11px] text-muted"
+    >
+      {output}
+    </pre>
   );
 }
 
@@ -237,12 +286,12 @@ export function NeedsYouQueue({ missionId, missionName, attention, agents, onCha
             onView={openView && (() => openView("workorders"))}
           />
         ))}
-        {running.map(({ execution, workOrder }) => (
+        {running.map(({ execution, workOrder, liveOutput }) => (
           <GlassPanel key={execution.id} padding="md" className="flex flex-col gap-2 border-info/30">
             <CardHeader label="Running" tone="text-info" agent={agentName(agents, execution.agentId)} />
             <OrderLine workOrder={workOrder} />
             <pre className="overflow-x-auto rounded-lg bg-surface-2 px-2.5 py-2 font-mono text-xs text-text">$ {execution.resolvedCommand}</pre>
-            <p className="text-[11px] text-muted">Running on the tool server - its output shows when it finishes.</p>
+            <LiveToolOutput missionId={missionId} executionId={execution.id} initial={liveOutput} />
             <div>
               <Button
                 variant="secondary"

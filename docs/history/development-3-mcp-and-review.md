@@ -1731,3 +1731,36 @@ The three Engineering items in `TODO.md`.
   stream tests read the whole response with the new `httpHarness.ts#ndjsonLines`.
 
 Backend 919 -> 979 tests (59 -> 63 files); frontend unchanged at 310.
+
+## MCP: offline server named, live tool output, scan source address (2026-12-06)
+
+Three of the MCP items in `TODO.md`. Design in `DEVELOPMENT.md`, "Knowledge base and MCP".
+
+- **Offline server.** A request for `<server>.<tool>` whose server is configured but not online now fails
+  with `McpServerOfflineError` (503, `MCP_SERVER_OFFLINE`), naming the server and its last error, instead
+  of "tool not found". `mcpClient.ts#offlineServerFor` decides it from the last status check.
+- **Live output.** The tool server's runner now reads stdout and stderr as they arrive instead of
+  `communicate()`, and sends the output as MCP progress notifications (first piece at once, then every
+  0.5 s or 4 KB, capped at `TOOLS_MAX_OUTPUT_BYTES`). The HTTP app answers with SSE (`json_response=False`),
+  because a JSON response can't carry notifications. 8Rack asks for progress in `callMcpTool`, keeps the
+  last 64 KB per running execution in `toolManager.ts`, publishes `tool_output` mission events, and the
+  Needs-you running card shows them (it used to say the output comes at the end).
+  Checked over real HTTP against a local copy of the server with a test-only catalog (a Python command
+  printing a line every 0.4 s): five pieces arrived about 0.5 s apart, then the full result. A direct call
+  to the `kali-ai` server from a script was refused by the session's safety check, since it would run a
+  tool without 8Rack's approval, so it hasn't been seen on a real scan yet.
+- **Scan source address.** Optional `TOOLS_SOURCE_ADDRESS` on the tool server (an IP, never detected),
+  sent as `_meta["8rack/source-address"]` per tool and stamped on each execution record; a mission's
+  `sourceAddresses` (IPs, in the mission editor); the approval card shows "From" and warns on a mismatch
+  or an unknown address when the mission registered some.
+- **Deployment.** The new `config.py`, `runner.py` and `server.py` were copied into the running `kali-ai`
+  container (the previous ones are in `/opt/8rack-tools/tools_server.bak-2026-12-06`) and it was restarted;
+  both servers came back online in 8Rack with 30 and 3 tools. The image wasn't committed, so recreating
+  the container from `kali-ai:8rack-tools` brings back the old server.
+- Not done: the parser check (needs approved runs through 8Rack) and removing the local knowledge-base
+  index (the RAG server is indexed and configured, but no task has searched it yet).
+- Also: the MissionEditor typing tests now wait for the sheet's first-frame focus (`ui/Sheet.tsx` moves
+  focus on the next animation frame), which made a new test flaky under a loaded full run.
+
+Backend 979 -> 990 tests, frontend 310 -> 313, tool server 43 -> 65 (Python; the earlier count in
+`DEVELOPMENT.md` was stale).

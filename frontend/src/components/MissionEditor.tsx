@@ -22,6 +22,7 @@ interface FormState {
   scope: string;
   outOfScope: string;
   rules: string;
+  sourceAddresses: string;
 }
 
 const EMPTY_FORM: FormState = {
@@ -31,6 +32,7 @@ const EMPTY_FORM: FormState = {
   scope: "",
   outOfScope: "",
   rules: "",
+  sourceAddresses: "",
 };
 
 interface StatusAction {
@@ -93,6 +95,7 @@ function formFromMission(mission: Mission): FormState {
     scope: (mission.scope ?? []).join("\n"),
     outOfScope: (mission.outOfScope ?? []).join("\n"),
     rules: mission.rules ?? "",
+    sourceAddresses: (mission.sourceAddresses ?? []).join("\n"),
   };
 }
 
@@ -147,6 +150,7 @@ export function MissionEditor({ open, mission, onSave, onDelete, onClose }: Miss
         scope: linesToList(form.scope),
         outOfScope: linesToList(form.outOfScope),
         rules: form.rules.trim(),
+        sourceAddresses: linesToList(form.sourceAddresses),
       });
       onClose();
     } catch (err) {
@@ -260,6 +264,20 @@ export function MissionEditor({ open, mission, onSave, onDelete, onClose }: Miss
         />
       </Field>
       <ScopeCheck text={form.outOfScope} label="Out of scope" />
+
+      <Field
+        label="Registered source addresses"
+        hint="Only if the program requires scans from registered IPs - one per line. An approval card warns when the tool server says its scans leave from another address (TOOLS_SOURCE_ADDRESS)."
+      >
+        <textarea
+          placeholder="203.0.113.7"
+          value={form.sourceAddresses}
+          disabled={busy}
+          rows={1}
+          onChange={(e) => setForm((f) => ({ ...f, sourceAddresses: e.target.value }))}
+          className={cn(TEXT_INPUT_CLASS, "resize-none font-mono")}
+        />
+      </Field>
 
       <Field label="Rules of engagement">
         <textarea

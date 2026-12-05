@@ -25,6 +25,9 @@ export interface McpToolInfo {
   /** Whether the scanning host has the tool's executable, from the server's `8rack/installed` `_meta`
    * (mcp-servers/tools reports it on every list). Absent when the server doesn't say. */
   installed?: boolean;
+  /** The address scans from this server leave from, from its `8rack/source-address` `_meta`
+   * (mcp-servers/tools TOOLS_SOURCE_ADDRESS). Absent when the server doesn't say. */
+  sourceAddress?: string;
 }
 
 export interface McpServerStatus {

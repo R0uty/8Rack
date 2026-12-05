@@ -88,7 +88,9 @@ describe("createMission / getMission / listMissions", () => {
       rules: "No DoS testing",
       startDate: 1700000000000,
       status: "recon",
+      sourceAddresses: ["203.0.113.7"],
     });
+    expect(mission.sourceAddresses).toEqual(["203.0.113.7"]);
 
     expect(mission.description).toBe("Authorized external pentest");
     expect(mission.scope).toEqual(["example.com", "*.example.com"]);

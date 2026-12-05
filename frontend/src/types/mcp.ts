@@ -14,6 +14,7 @@ export interface McpToolInfo {
   requiresApproval: boolean;
   /** Whether the scanning host has the tool installed; absent when the server doesn't say. */
   installed?: boolean;
+  sourceAddress?: string;
 }
 
 export interface McpServerStatus {

@@ -8,6 +8,7 @@ import { env } from "../config/env.js";
 import {
   callMcpTool,
   getMcpTool,
+  offlineServerFor,
   listMcpTools,
   listServers,
   loadMcpToolOverridesFromDisk,
@@ -55,7 +56,12 @@ afterEach(async () => {
  * scanning host would. `hang` accepts requests and never answers. */
 async function startServer(
   tools: { name: string; description?: string; _meta?: Record<string, unknown> }[],
-  options: { hang?: boolean; onCall?: (name: string, args: unknown, all: Record<string, unknown>) => CallResult } = {},
+  options: {
+    hang?: boolean;
+    onCall?: (name: string, args: unknown, all: Record<string, unknown>) => CallResult;
+    /** Pieces of output sent as progress notifications before the result, as mcp-servers/tools does. */
+    progress?: string[];
+  } = {},
 ): Promise<TestServer> {
   const httpServer = http.createServer(async (req, res) => {
     if (options.hang) return;
@@ -67,8 +73,13 @@ async function startServer(
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: tools.map((t) => ({ ...t, inputSchema: { type: "object" as const } })),
     }));
-    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const name = request.params.name;
+      const progressToken = request.params._meta?.progressToken;
+      for (const [i, message] of (options.progress ?? []).entries()) {
+        if (progressToken === undefined) break;
+        await extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: i + 1, message } });
+      }
       const args = (request.params.arguments ?? {}).args;
       const result = options.onCall
         ? options.onCall(name, args, request.params.arguments ?? {})
@@ -188,6 +199,22 @@ describe("refreshServers", () => {
     ]);
   });
 
+  it("reads the address scans leave from, when the scanning host gives a valid one", async () => {
+    const server = await startServer([
+      { name: "nmap", _meta: { "8rack/source-address": "203.0.113.7" } },
+      { name: "nikto", _meta: { "8rack/source-address": "<script>" } },
+      { name: "ffuf" },
+    ]);
+
+    const [status] = await refreshServers(config(server.url));
+
+    expect(status.tools.map((t) => [t.name, t.sourceAddress])).toEqual([
+      ["nmap", "203.0.113.7"],
+      ["nikto", undefined],
+      ["ffuf", undefined],
+    ]);
+  });
+
   it("skips tool names it won't accept and caps long descriptions", async () => {
     const server = await startServer([
       { name: "nmap", description: "x".repeat(5000) },
@@ -220,6 +247,21 @@ describe("refreshServers", () => {
     const [status] = await refreshServers(config(server.url));
 
     expect(status).toMatchObject({ state: "error", error: "Can't reach the server (ECONNREFUSED)", tools: [] });
+  });
+
+  it("names the offline server behind a tool id, and nothing for an online one or a plain name", async () => {
+    const server = await startServer([]);
+    await server.close();
+    await refreshServers(config(server.url));
+
+    expect(offlineServerFor("tools.nmap")).toMatchObject({ id: "tools", state: "error", error: "Can't reach the server (ECONNREFUSED)" });
+    expect(offlineServerFor("nmap")).toBeUndefined();
+    expect(offlineServerFor("other.nmap")).toBeUndefined();
+
+    const online = await startServer([]);
+    await refreshServers(config(online.url));
+    expect(offlineServerFor("tools.nmap")).toBeUndefined();
+    await online.close();
   });
 
   it("gives up on a server that never answers", async () => {
@@ -396,6 +438,18 @@ describe("the enable switch and calling tools", () => {
     await callMcpTool("tools", "nmap", ["127.0.0.2"]);
 
     expect(seen).toEqual([{ args: ["notes/a.txt"], content: "hello" }, { args: ["127.0.0.2"] }]);
+  });
+
+  it("passes the output a tool sends while it runs to the caller, in order", async () => {
+    const server = await startServer([{ name: "nmap" }], { progress: ["Starting Nmap\n", "22/tcp open\n"] });
+    const seen: string[] = [];
+
+    await discover(server);
+
+    const result = await callMcpTool("tools", "nmap", ["127.0.0.2"], undefined, undefined, (text) => seen.push(text));
+
+    expect(seen).toEqual(["Starting Nmap\n", "22/tcp open\n"]);
+    expect(result.success).toBe(true);
   });
 
   it("surfaces a tool error as an unsuccessful result, not a throw", async () => {

@@ -39,6 +39,7 @@ import {
   RagReindexInProgressError,
   RagReindexTimeoutError,
   McpRequestError,
+  McpServerOfflineError,
   RunInProgressError,
 } from "../services/errors.js";
 
@@ -150,6 +151,10 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
   if (err instanceof RagReindexTimeoutError) {
     res.status(504).json({ error: err.message, code: "RAG_REINDEX_TIMEOUT" });
+    return;
+  }
+  if (err instanceof McpServerOfflineError) {
+    res.status(503).json({ error: err.message, code: "MCP_SERVER_OFFLINE" });
     return;
   }
   if (err instanceof McpRequestError) {

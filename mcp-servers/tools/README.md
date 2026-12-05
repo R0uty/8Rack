@@ -148,6 +148,14 @@ A fixed catalog in `tools_server/catalog.py` - never an arbitrary command. Each 
 stream. Path-shaped arguments are confined to the workspace. On timeout or when 8Rack disconnects, the
 whole process group is killed.
 
+While a command runs, its output goes to 8Rack as MCP progress notifications (the first piece at once,
+then at most every 0.5 s or 4 KB), so the approval queue shows a long scan as it goes. Responses are SSE
+for that reason. The result at the end is the same as before.
+
+`TOOLS_SOURCE_ADDRESS` (optional, an IP) is the address this host's scans leave from, as you know it. It is
+sent with every tool listing, and 8Rack's approval card warns when a mission registered other addresses.
+It is never detected: that would mean asking an outside service.
+
 | Group | Tools |
 |---|---|
 | Recon | nmap, naabu, httpx, subfinder, dnsx, dig, whois, gau, waybackurls, whatweb, wafw00f, katana |

@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -144,6 +145,9 @@ export function qualifiedToolId(serverId: string, toolName: string): string {
 /** The `_meta` key mcp-servers/tools sets on each listed tool: is its executable installed there. */
 export const INSTALLED_META_KEY = "8rack/installed";
 
+/** The `_meta` key mcp-servers/tools sets on each listed tool when TOOLS_SOURCE_ADDRESS is set. */
+export const SOURCE_ADDRESS_META_KEY = "8rack/source-address";
+
 type OfferedTool = { name: string; description?: string; _meta?: Record<string, unknown> };
 
 function acceptedTools(serverId: string, offered: OfferedTool[]): McpToolInfo[] {
@@ -154,6 +158,8 @@ function acceptedTools(serverId: string, offered: OfferedTool[]): McpToolInfo[] 
     if (!TOOL_NAME.test(tool.name) || names.has(tool.name)) continue;
     names.add(tool.name);
     const installed = tool._meta?.[INSTALLED_META_KEY];
+    // Shown on approval cards, so only an IP address is taken from the server.
+    const sourceAddress = tool._meta?.[SOURCE_ADDRESS_META_KEY];
     tools.push({
       id: qualifiedToolId(serverId, tool.name),
       name: tool.name,
@@ -161,6 +167,7 @@ function acceptedTools(serverId: string, offered: OfferedTool[]): McpToolInfo[] 
       enabled: false,
       requiresApproval: true,
       ...(typeof installed === "boolean" ? { installed } : {}),
+      ...(typeof sourceAddress === "string" && isIP(sourceAddress) ? { sourceAddress } : {}),
     });
   }
   return tools;
@@ -280,6 +287,16 @@ export function listServers(): McpServerStatus[] {
   ]);
 }
 
+/** The status of the configured server a `<server>.<tool>` id names, when that server isn't online
+ * (unreachable, rejected the token, or not checked yet). Undefined for an online server, a server that
+ * isn't configured, or an id without a server prefix. */
+export function offlineServerFor(toolId: string): McpServerStatus | undefined {
+  const dot = toolId.indexOf(".");
+  if (dot <= 0) return undefined;
+  const status = listServers().find((s) => s.id === toolId.slice(0, dot));
+  return status && status.state !== "online" ? status : undefined;
+}
+
 /** Checks every configured server at once. Never rejects - a failure is that server's `error` state.
  * Concurrent calls share one check rather than opening a second round of connections. */
 export function refreshServers(config = configuredServers()): Promise<McpServerStatus[]> {
@@ -316,6 +333,8 @@ export interface McpTool {
   requiresApproval: boolean;
   /** False when the scanning host says the executable isn't installed (see McpToolInfo.installed). */
   installed?: boolean;
+  /** Where this server's scans leave from (see McpToolInfo.sourceAddress). */
+  sourceAddress?: string;
 }
 
 /** The normalized result of an MCP tool call, shaped so toolManager can build an ExecutionResult. */
@@ -377,6 +396,7 @@ function rebuildToolRegistry(statuses: McpServerStatus[]): void {
         enabled,
         requiresApproval,
         ...(tool.installed !== undefined ? { installed: tool.installed } : {}),
+        ...(tool.sourceAddress !== undefined ? { sourceAddress: tool.sourceAddress } : {}),
       });
     }
   }
@@ -511,6 +531,9 @@ export async function callMcpTool(
   args: string[],
   signal?: AbortSignal,
   content?: string,
+  /** Called with each piece of output the tool sends while it runs (mcp-servers/tools sends it as
+   * progress notifications). Asking for it is what makes the server send it. */
+  onOutput?: (text: string) => void,
 ): Promise<McpCallResult> {
   const server = configuredServers().servers.find((s) => s.id === serverId);
   if (!server) throw new Error(`MCP server "${serverId}" is no longer configured.`);
@@ -521,7 +544,17 @@ export async function callMcpTool(
     const result = await client.callTool(
       { name: toolName, arguments: content === undefined ? { args } : { args, content } },
       undefined,
-      { timeout: env.mcpToolTimeoutMs, signal },
+      {
+        timeout: env.mcpToolTimeoutMs,
+        signal,
+        ...(onOutput
+          ? {
+              onprogress: (progress: { message?: string }) => {
+                if (typeof progress.message === "string" && progress.message) onOutput(progress.message);
+              },
+            }
+          : {}),
+      },
     );
     return normalizeCallResult(result);
   } catch (err) {

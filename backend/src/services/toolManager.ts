@@ -4,12 +4,13 @@ import { listMissionIds, readMissionJson, readMissionRecord, writeMissionJson, w
 import { ingestExecution } from "./findingsManager.js";
 import { getMission, onMissionDeleted } from "./missionManager.js";
 import { checkScope } from "./scopeMatcher.js";
-import { callMcpTool, getMcpTool, listMcpTools } from "./mcpClient.js";
+import { callMcpTool, getMcpTool, listMcpTools, offlineServerFor } from "./mcpClient.js";
 import type { McpTool } from "./mcpClient.js";
 import { logActivity } from "./activityLog.js";
 import {
   ExecToolDisabledError,
   ExecToolNotFoundError,
+  McpServerOfflineError,
   ExecutionNotFoundError,
   InvalidToolArgumentsError,
   OutOfScopeError,
@@ -18,6 +19,7 @@ import {
 } from "./errors.js";
 import type { ExecutionRecord, ExecutionResult, ToolRequestBody } from "../types/execution.js";
 import { toolNamesWhere } from "./toolProfiles.js";
+import { publishMission } from "./missionEvents.js";
 import { EXECUTION_LIFECYCLE, moveTo, recoverInterrupted } from "./statusLifecycle.js";
 
 const executions = new Map<string, ExecutionRecord>();
@@ -228,7 +230,10 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
   let result: ExecutionResult;
   try {
     if (lostContent) throw new Error("This write's content is no longer held in memory, so nothing was written.");
-    const call = await callMcpTool(record.mcp.serverId, record.mcp.toolName, record.arguments, controller.signal, content);
+    liveOutput.set(record.id, "");
+    const call = await callMcpTool(record.mcp.serverId, record.mcp.toolName, record.arguments, controller.signal, content, (text) =>
+      recordLiveOutput(record, text),
+    );
     result = {
       stdout: call.stdout,
       stderr: call.stderr,
@@ -247,6 +252,7 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
     result.cancelled = cancelled;
   } finally {
     runningControllers.delete(record.id);
+    liveOutput.delete(record.id);
   }
 
   // Parsed under the MCP tool's own name (e.g. "nmap"), not the "<server>.nmap" catalog id - see
@@ -353,7 +359,11 @@ function notOnToolServer(id: string): ExecToolNotFoundError {
  */
 export async function requestExecution(body: ToolRequestBody): Promise<ExecutionRecord> {
   const mcpTool: McpTool | undefined = getMcpTool(body.tool);
-  if (!mcpTool) throw notOnToolServer(body.tool);
+  if (!mcpTool) {
+    const offline = offlineServerFor(body.tool);
+    if (offline) throw new McpServerOfflineError(offline.id, body.tool, offline.error ?? `state: ${offline.state}`);
+    throw notOnToolServer(body.tool);
+  }
   if (!mcpTool.enabled) throw new ExecToolDisabledError(mcpTool.id);
   if (!Array.isArray(body.arguments) || body.arguments.some((a) => typeof a !== "string")) {
     throw new InvalidToolArgumentsError("arguments must be an array of strings");
@@ -384,6 +394,7 @@ export async function requestExecution(body: ToolRequestBody): Promise<Execution
     status: "pending_confirmation",
     createdAt: Date.now(),
     scopeWarning,
+    ...(mcpTool.sourceAddress ? { sourceAddress: mcpTool.sourceAddress } : {}),
     mcp: { serverId: mcpTool.serverId, toolName: mcpTool.toolName },
   };
   executions.set(record.id, record);
@@ -396,6 +407,25 @@ export async function requestExecution(body: ToolRequestBody): Promise<Execution
 
   console.log(`[tools] requested: ${loggable(record.resolvedCommand)} (execution ${record.id})`);
   return record;
+}
+
+/** How much of a running tool's output is kept for a client that opens the page mid-run - the end of
+ * it, which is where a scan's progress is. The full output arrives with the result. */
+export const MAX_LIVE_OUTPUT_CHARS = 64 * 1024;
+
+/** Output a running tool has sent so far, by execution id. Only while it runs: the result replaces it. */
+const liveOutput = new Map<string, string>();
+
+/** What a running tool has printed so far (the last MAX_LIVE_OUTPUT_CHARS), or undefined when it isn't running. */
+export function getLiveOutput(executionId: string): string | undefined {
+  return liveOutput.get(executionId);
+}
+
+function recordLiveOutput(record: ExecutionRecord, text: string): void {
+  if (!liveOutput.has(record.id)) return; // the run has already settled
+  const sofar = (liveOutput.get(record.id) ?? "") + text;
+  liveOutput.set(record.id, sofar.length > MAX_LIVE_OUTPUT_CHARS ? sofar.slice(-MAX_LIVE_OUTPUT_CHARS) : sofar);
+  publishMission(record.missionId, { type: "tool_output", executionId: record.id, content: text });
 }
 
 /** Execution ids with a confirm currently past its status check - see confirmExecution. */
