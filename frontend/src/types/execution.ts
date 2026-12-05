@@ -32,6 +32,7 @@ export interface ExecutionRecord {
   startedAt?: number;
   finishedAt?: number;
   scopeWarning?: string;
+  sourceAddress?: string;
   result?: ExecutionResult;
   error?: string;
 }

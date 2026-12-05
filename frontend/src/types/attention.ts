@@ -15,6 +15,8 @@ export interface ApprovalItem {
   targets: string[];
   workOrder?: AttentionWorkOrder;
   agentText?: string;
+  source?: { address?: string; registered: string[]; mismatch: boolean };
+  liveOutput?: string;
 }
 
 export interface GuidanceItem {

@@ -4,8 +4,8 @@ import type { MissionRunState, MissionStreamEvent } from "../types/missionRun";
  * The browser side of GET /api/missions/:id/events. App.tsx opens one stream for the selected
  * mission (useMissionEventStream) and feeds every line through `dispatchMissionEvent`; hooks listen
  * here instead of each opening its own connection. Also keeps what a view mounted later still needs:
- * the last run state and the current work order's model output. Tool runs don't stream: a tool-server
- * call returns its output when it finishes.
+ * the last run state and the current work order's model output. A running tool's output arrives as
+ * `tool_output` events, which the Needs-you queue's running cards read (NeedsYouQueue.tsx).
  */
 export interface MissionLiveState {
   run: MissionRunState | null;

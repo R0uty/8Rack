@@ -5,20 +5,24 @@ import {
   cancelExecution,
   confirmExecution,
   getExecution,
+  getLiveOutput,
   listExecutions,
   loadExecutionsFromDisk,
+  MAX_LIVE_OUTPUT_CHARS,
   rejectExecution,
   MAX_PENDING_STDIN_BYTES,
   requestExecution,
 } from "./toolManager.js";
 import { getMission, onMissionDeleted } from "./missionManager.js";
-import { callMcpTool, getMcpTool, listMcpTools } from "./mcpClient.js";
+import { callMcpTool, getMcpTool, listMcpTools, offlineServerFor } from "./mcpClient.js";
 import type { McpTool } from "./mcpClient.js";
 import { listActivity } from "./activityLog.js";
+import { subscribeMission } from "./missionEvents.js";
 import { listMissionIds, readMissionJson, readMissionRecord, writeMissionJson, writeMissionRecord } from "./missionStore.js";
 import {
   ExecToolDisabledError,
   ExecToolNotFoundError,
+  McpServerOfflineError,
   ExecutionNotFoundError,
   InvalidToolArgumentsError,
   OutOfScopeError,
@@ -54,7 +58,7 @@ function purgeMission(missionId: string) {
   for (const handler of registeredPurgeHandlers) handler(missionId);
 }
 
-vi.mock("./mcpClient.js", () => ({ getMcpTool: vi.fn(), listMcpTools: vi.fn(), callMcpTool: vi.fn() }));
+vi.mock("./mcpClient.js", () => ({ getMcpTool: vi.fn(), listMcpTools: vi.fn(), callMcpTool: vi.fn(), offlineServerFor: vi.fn() }));
 
 /** The tool server these tests run against. Its "test" tool answers like the Node scripts the old
  * local tests ran: `process.stdout.write('x')` prints x, `setTimeout(...)` runs until cancelled. */
@@ -102,6 +106,22 @@ describe("requestExecution validation", () => {
     const request = requestExecution({ tool: "nmap", arguments: ["127.0.0.2"], missionId: "p" });
     await expect(request).rejects.toThrow(ExecToolNotFoundError);
     await expect(request).rejects.toThrow(/tools\.nmap/);
+  });
+
+  it("says the tool server is offline rather than that the tool doesn't exist", async () => {
+    vi.mocked(offlineServerFor).mockReturnValueOnce({
+      id: "tools",
+      url: "http://127.0.0.1:8767/mcp",
+      knowledgeBase: false,
+      state: "error",
+      error: "Can't reach the server (ECONNREFUSED)",
+      tools: [],
+      skippedTools: 0,
+      checkedAt: 1,
+    });
+    const request = requestExecution({ tool: "tools.offline_tool", arguments: [], missionId: "p" });
+    await expect(request).rejects.toThrow(McpServerOfflineError);
+    await expect(request).rejects.toThrow(/tool server "tools" is offline \(Can't reach the server \(ECONNREFUSED\)\)/);
   });
 
   it("rejects a disabled tool", async () => {
@@ -718,6 +738,15 @@ describe("MCP tool executions", () => {
     expect(mockCallMcpTool).not.toHaveBeenCalled();
   });
 
+  it("records the address the scanning host says its scans leave from", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ sourceAddress: "203.0.113.7" }));
+    mockGetMission.mockResolvedValueOnce({ id: "proj-mcp", name: "M", notes: "", createdAt: 0 });
+
+    const record = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], missionId: "proj-mcp" });
+
+    expect(record.sourceAddress).toBe("203.0.113.7");
+  });
+
   it("refuses a disabled MCP tool", async () => {
     mockGetMcpTool.mockReturnValue(mcpTool({ enabled: false }));
     await expect(
@@ -735,13 +764,56 @@ describe("MCP tool executions", () => {
     const onStarted = vi.fn((r: { status: string }) => startedAs.push(r.status));
     const done = await confirmExecution(pending.id, onStarted);
 
-    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined);
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined, expect.any(Function));
     // The confirm route answers on onStarted - an MCP run must fire it too, or the request hangs.
     expect(onStarted).toHaveBeenCalledOnce();
     expect(startedAs).toEqual(["running"]);
     expect(done.status).toBe("completed");
     expect(done.result?.stdout).toBe("22/tcp open ssh");
     expect(done.result?.success).toBe(true);
+  });
+
+  it("keeps and publishes a run's output while it runs, and drops it once the run settles", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool());
+    mockGetMission.mockResolvedValue({ id: "proj-live", name: "M", notes: "", createdAt: 0 });
+    const events: unknown[] = [];
+    const unsubscribe = subscribeMission("proj-live", (e) => events.push(e));
+    let midRun: string | undefined;
+    mockCallMcpTool.mockImplementation(async (_s, _t, _a, _signal, _content, onOutput) => {
+      onOutput?.("Starting Nmap\n");
+      onOutput?.("22/tcp open\n");
+      midRun = getLiveOutput(pending.id);
+      return callOk;
+    });
+
+    const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], missionId: "proj-live" });
+    await confirmExecution(pending.id);
+    unsubscribe();
+
+    expect(midRun).toBe("Starting Nmap\n22/tcp open\n");
+    expect(events.filter((e) => (e as { type: string }).type === "tool_output")).toEqual([
+      { type: "tool_output", executionId: pending.id, content: "Starting Nmap\n" },
+      { type: "tool_output", executionId: pending.id, content: "22/tcp open\n" },
+    ]);
+    expect(getLiveOutput(pending.id)).toBeUndefined();
+  });
+
+  it("keeps only the end of a long run's live output", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool());
+    mockGetMission.mockResolvedValue({ id: "proj-live", name: "M", notes: "", createdAt: 0 });
+    let midRun = "";
+    mockCallMcpTool.mockImplementation(async (_s, _t, _a, _signal, _content, onOutput) => {
+      onOutput?.("a".repeat(MAX_LIVE_OUTPUT_CHARS));
+      onOutput?.("THE END");
+      midRun = getLiveOutput(pending.id) ?? "";
+      return callOk;
+    });
+
+    const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], missionId: "proj-live" });
+    await confirmExecution(pending.id);
+
+    expect(midRun.length).toBe(MAX_LIVE_OUTPUT_CHARS);
+    expect(midRun.endsWith("THE END")).toBe(true);
   });
 
   it("refuses to run without asking when the confirm-time scope check only warns", async () => {
@@ -766,7 +838,7 @@ describe("MCP tool executions", () => {
     expect(pending.resolvedCommand).toBe("[mcp:tools] write_file notes/a.txt (stdin: 12 bytes)");
     expect(JSON.stringify(pending)).not.toContain("secret notes");
     const done = await confirmExecution(pending.id);
-    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "write_file", ["notes/a.txt"], expect.any(AbortSignal), "secret notes");
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "write_file", ["notes/a.txt"], expect.any(AbortSignal), "secret notes", expect.any(Function));
     expect(done.status).toBe("completed");
     expect(JSON.stringify(done)).not.toContain("secret notes");
   });
@@ -780,7 +852,7 @@ describe("MCP tool executions", () => {
     await confirmExecution(pending.id);
 
     expect(pending.resolvedCommand).toBe("[mcp:tools] nmap 127.0.0.2");
-    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined);
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined, expect.any(Function));
   });
 
   it("tools.read_file needs no target under a strict scope", async () => {

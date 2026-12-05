@@ -150,7 +150,7 @@ describe("createScanRun", () => {
     expect(run.status).toBe("completed");
     expect(run.steps.map((s) => s.status)).toEqual(["completed", "completed"]);
     expect(run.steps[0].executionId).toBeDefined();
-    expect(callMcpTool).toHaveBeenCalledWith("tools", "scan_echo", ["scanning", "example.com"], expect.any(AbortSignal), undefined);
+    expect(callMcpTool).toHaveBeenCalledWith("tools", "scan_echo", ["scanning", "example.com"], expect.any(AbortSignal), undefined, expect.any(Function));
 
     const eventTypes = events.map((e) => e.type);
     expect(eventTypes[0]).toBe("scan");

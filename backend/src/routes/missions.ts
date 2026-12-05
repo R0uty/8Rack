@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { Router } from "express";
 import { createMission, deleteMission, getMission, listMissions, updateMission } from "../services/missionManager.js";
 import { getRunOutput, getRunState, startRun, stopRun } from "../services/missionRunner.js";
@@ -8,7 +9,7 @@ import { listActivity, logActivity } from "../services/activityLog.js";
 import { exportMission } from "../services/missionExport.js";
 import { MissionNotFoundError } from "../services/errors.js";
 import { MISSION_STATUSES } from "../types/mission.js";
-import type { MissionStatus } from "../types/mission.js";
+import type { Mission, MissionStatus } from "../types/mission.js";
 import type { MissionStreamEvent } from "../types/missionRun.js";
 import { startNdjson } from "./streamUtils.js";
 
@@ -20,6 +21,7 @@ interface MissionFieldsBody {
   scope?: unknown;
   outOfScope?: unknown;
   rules?: unknown;
+  sourceAddresses?: unknown;
   startDate?: unknown;
   status?: unknown;
 }
@@ -53,6 +55,12 @@ function validateMissionFields(body: MissionFieldsBody): string | undefined {
   if (body.rules !== undefined && typeof body.rules !== "string") {
     return "rules must be a string";
   }
+  if (
+    body.sourceAddresses !== undefined &&
+    !(isStringArray(body.sourceAddresses) && body.sourceAddresses.every((a) => isIP(a.trim())))
+  ) {
+    return "sourceAddresses must be an array of IP addresses";
+  }
   if (body.startDate !== undefined && typeof body.startDate !== "number") {
     return "startDate must be a number (epoch ms)";
   }
@@ -68,6 +76,7 @@ function missionFieldsFrom(body: MissionFieldsBody) {
     scope: body.scope as string[] | undefined,
     outOfScope: body.outOfScope as string[] | undefined,
     rules: body.rules as string | undefined,
+    sourceAddresses: (body.sourceAddresses as string[] | undefined)?.map((a) => a.trim()),
     startDate: body.startDate as number | undefined,
     status: body.status as MissionStatus | undefined,
   };
@@ -184,8 +193,10 @@ missionsRouter.get("/:id/export", async (req, res, next) => {
   }
 });
 
-async function requireExistingMission(id: string): Promise<void> {
-  if (!(await getMission(id))) throw new MissionNotFoundError(id);
+async function requireExistingMission(id: string): Promise<Mission> {
+  const mission = await getMission(id);
+  if (!mission) throw new MissionNotFoundError(id);
+  return mission;
 }
 
 /**
@@ -229,8 +240,8 @@ missionsRouter.get("/:id/factory/preview", async (req, res, next) => {
 /** Everything waiting on a human, with context for each item - see services/missionAttention.ts. */
 missionsRouter.get("/:id/attention", async (req, res, next) => {
   try {
-    await requireExistingMission(req.params.id);
-    res.json({ attention: getMissionAttention(req.params.id) });
+    const mission = await requireExistingMission(req.params.id);
+    res.json({ attention: getMissionAttention(req.params.id, mission) });
   } catch (err) {
     next(err);
   }

@@ -9,11 +9,13 @@ filesystem, because 8Rack's own workspace check is about a different machine.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import shutil
 import signal
 import time
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import TypedDict
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -78,6 +80,81 @@ def _assert_args_contained(args: list[str], workspace_root: Path) -> None:
                 raise ToolError(f'argument "{arg}" resolves outside the workspace root ({real_base})')
 
 
+# Live output goes out in batches: at most this often, or once this much has gathered.
+LIVE_FLUSH_INTERVAL_S = 0.5
+LIVE_FLUSH_BYTES = 4096
+
+OutputCallback = Callable[[str], Awaitable[None]]
+
+
+class _LiveOutput:
+    """Batches a running command's output (stdout and stderr, in arrival order) for `on_output`, up to
+    the same cap as the final result, so a chatty tool can't flood the caller."""
+
+    def __init__(self, on_output: OutputCallback, limit: int) -> None:
+        self._on_output = on_output
+        self._remaining = limit
+        self._pending: list[str] = []
+        self._pending_bytes = 0
+        # The first output goes out at once; after that, at most once per interval.
+        self._last_flush = float("-inf")
+        self._timer: asyncio.Task[None] | None = None
+        self._decoders: dict[int, codecs.IncrementalDecoder] = {}
+
+    async def add(self, stream_id: int, data: bytes) -> None:
+        if self._remaining <= 0:
+            return
+        data = data[: self._remaining]
+        self._remaining -= len(data)
+        decoder = self._decoders.setdefault(stream_id, codecs.getincrementaldecoder("utf-8")("replace"))
+        text = decoder.decode(data)
+        if text:
+            self._pending.append(text)
+            self._pending_bytes += len(data)
+        waited = time.monotonic() - self._last_flush
+        if self._pending_bytes >= LIVE_FLUSH_BYTES or waited >= LIVE_FLUSH_INTERVAL_S:
+            await self.flush()
+        elif self._pending and self._timer is None:
+            # Quiet after this: send what's waiting once the interval is up rather than at the next output.
+            self._timer = asyncio.create_task(self._flush_later(LIVE_FLUSH_INTERVAL_S - waited))
+
+    async def _flush_later(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        self._timer = None
+        await self.flush()
+
+    async def close(self) -> None:
+        """Sends whatever is left - called once the command has ended."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        await self.flush()
+
+    async def flush(self) -> None:
+        self._last_flush = time.monotonic()
+        if not self._pending:
+            return
+        text = "".join(self._pending)
+        self._pending, self._pending_bytes = [], 0
+        try:
+            await self._on_output(text)
+        except Exception:
+            # Live output is a courtesy: a caller that went away mustn't fail the run itself.
+            pass
+
+
+async def _read_stream(stream, buf: bytearray, limit: int, live: _LiveOutput | None) -> None:
+    """Reads a pipe to its end, keeping up to `limit` + 1 bytes (enough to know it was cut)."""
+    while True:
+        chunk = await stream.read(65536)
+        if not chunk:
+            return
+        if len(buf) <= limit:
+            buf.extend(chunk[: limit + 1 - len(buf)])
+        if live is not None:
+            await live.add(id(stream), chunk)
+
+
 def _truncate(data: bytes, limit: int) -> tuple[str, bool]:
     truncated = len(data) > limit
     return data[:limit].decode("utf-8", "replace"), truncated
@@ -90,7 +167,13 @@ def resolve_executable(spec: CommandSpec) -> str | None:
     )
 
 
-async def run_command(spec: CommandSpec, args: list[str], settings: Settings, stdin: bytes | None = None) -> CommandResult:
+async def run_command(
+    spec: CommandSpec,
+    args: list[str],
+    settings: Settings,
+    stdin: bytes | None = None,
+    on_output: OutputCallback | None = None,
+) -> CommandResult:
     if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
         raise ToolError("arguments must be an array of strings")
 
@@ -120,18 +203,43 @@ async def run_command(spec: CommandSpec, args: list[str], settings: Settings, st
         start_new_session=True,
     )
 
+    live = _LiveOutput(on_output, settings.max_output_bytes) if on_output is not None else None
+    stdout_buf = bytearray()
+    stderr_buf = bytearray()
+
+    async def feed() -> None:
+        if stdin is not None and proc.stdin is not None:
+            proc.stdin.write(stdin)
+            try:
+                await proc.stdin.drain()
+            finally:
+                proc.stdin.close()
+
+    async def collect() -> None:
+        await asyncio.gather(
+            feed(),
+            _read_stream(proc.stdout, stdout_buf, settings.max_output_bytes, live),
+            _read_stream(proc.stderr, stderr_buf, settings.max_output_bytes, live),
+        )
+        await proc.wait()
+
     timed_out = False
     try:
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
+            await asyncio.wait_for(collect(), timeout=timeout)
         except asyncio.TimeoutError:
             timed_out = True
             _kill_group(proc)
-            stdout, stderr = await proc.communicate()
+            await proc.wait()
     except asyncio.CancelledError:
         # 8Rack aborted the request (cancel/disconnect) - kill the tree rather than orphan it.
         _kill_group(proc)
+        if live is not None and live._timer is not None:
+            live._timer.cancel()
         raise
+    if live is not None:
+        await live.close()
+    stdout, stderr = bytes(stdout_buf), bytes(stderr_buf)
 
     out_text, out_trunc = _truncate(stdout or b"", settings.max_output_bytes)
     err_text, err_trunc = _truncate(stderr or b"", settings.max_output_bytes)

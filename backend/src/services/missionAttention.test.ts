@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { listExecutions } from "./toolManager.js";
+import { getLiveOutput, listExecutions } from "./toolManager.js";
 import { getMcpTool, type McpTool } from "./mcpClient.js";
 import { env } from "../config/env.js";
 import { getTask, type OrchestratorTask } from "./orchestrator.js";
@@ -8,7 +8,7 @@ import { agentProse, getMissionAttention, lastToolProblem } from "./missionAtten
 import type { ExecutionRecord } from "../types/execution.js";
 import type { WorkOrder } from "../types/workOrder.js";
 
-vi.mock("./toolManager.js", () => ({ listExecutions: vi.fn() }));
+vi.mock("./toolManager.js", () => ({ listExecutions: vi.fn(), getLiveOutput: vi.fn() }));
 vi.mock("./mcpClient.js", () => ({ getMcpTool: vi.fn() }));
 vi.mock("./orchestrator.js", () => ({ getTask: vi.fn() }));
 vi.mock("./workOrderManager.js", () => ({ listWorkOrders: vi.fn(), workOrderNeedsGuidance: vi.fn() }));
@@ -63,6 +63,32 @@ describe("getMissionAttention", () => {
     expect(item.targets).toEqual(["example.com"]);
     expect(item.workOrder).toMatchObject({ id: "wo-1", objective: "Recon example.com" });
     expect(item.agentText).toBe("Checking open ports first.");
+  });
+
+  it("gives a running tool's output so far, so a page opened mid-run isn't blank", () => {
+    vi.mocked(listExecutions).mockReturnValue([{ ...execution, status: "running" }]);
+    vi.mocked(getLiveOutput).mockReturnValue("Starting Nmap\n");
+
+    expect(getMissionAttention("m1").running[0].liveOutput).toBe("Starting Nmap\n");
+  });
+
+  it("says where a run would come from, and flags an address the mission didn't register", () => {
+    const from = (sourceAddress?: string) => ({ ...execution, sourceAddress });
+    const registered = { id: "m1", name: "m", notes: "", createdAt: 1, sourceAddresses: ["203.0.113.7"] };
+    vi.mocked(listExecutions).mockReturnValue([from("203.0.113.7"), from("198.51.100.9"), from(undefined)]);
+
+    const sources = getMissionAttention("m1", registered).approvals.map((i) => i.source);
+    expect(sources).toEqual([
+      { address: "203.0.113.7", registered: ["203.0.113.7"], mismatch: false },
+      { address: "198.51.100.9", registered: ["203.0.113.7"], mismatch: true },
+      { registered: ["203.0.113.7"], mismatch: true },
+    ]);
+
+    vi.mocked(listExecutions).mockReturnValue([from("198.51.100.9"), from(undefined)]);
+    expect(getMissionAttention("m1", { ...registered, sourceAddresses: undefined }).approvals.map((i) => i.source)).toEqual([
+      { address: "198.51.100.9", registered: [], mismatch: false },
+      undefined,
+    ]);
   });
 
   it("lists orders that need a note with the problem they hit, and failed orders nobody retried", () => {

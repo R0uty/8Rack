@@ -7,6 +7,8 @@ on a separate scanning host over HTTPS rather than loopback-only.
 
 from __future__ import annotations
 
+import ipaddress
+
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -41,6 +43,10 @@ class Settings:
     # Optional direct-HTTPS cert/key. When absent, a non-loopback bind must sit behind a TLS proxy.
     tls_certfile: Path | None
     tls_keyfile: Path | None
+    # The address this host's scans leave from, as the operator knows it (a program may require
+    # registered source IPs). Reported to 8Rack on every tool listing; never detected, since finding
+    # it out would mean asking an outside service.
+    source_address: str | None = None
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -142,6 +148,13 @@ def load_settings(environ: Mapping[str, str] | None = None, env_file: Path = SER
             "TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1 in a container whose port is published only on the host's 127.0.0.1."
         )
 
+    source_address = get("TOOLS_SOURCE_ADDRESS").strip() or None
+    if source_address is not None:
+        try:
+            source_address = str(ipaddress.ip_address(source_address))
+        except ValueError:
+            raise ConfigError(f"TOOLS_SOURCE_ADDRESS must be an IP address, not {source_address!r}") from None
+
     return Settings(
         token=token,
         bind_host=bind_host,
@@ -152,4 +165,5 @@ def load_settings(environ: Mapping[str, str] | None = None, env_file: Path = SER
         max_output_bytes=max_output_bytes,
         tls_certfile=tls_certfile,
         tls_keyfile=tls_keyfile,
+        source_address=source_address,
     )

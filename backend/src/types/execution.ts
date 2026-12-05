@@ -63,6 +63,8 @@ export interface ExecutionRecord {
    * services/scopeMatcher.ts#checkScope's "out_of_scope" verdict), so this only ever appears
    * alongside "pending_confirmation" or later. */
   scopeWarning?: string;
+  /** The address the tool server said its scans leave from when this was requested (TOOLS_SOURCE_ADDRESS). */
+  sourceAddress?: string;
   /** The tool server it runs on. Optional only because records from before every tool ran on a tool
    * server (local processes) can still be in a mission's history. */
   mcp?: McpExecution;

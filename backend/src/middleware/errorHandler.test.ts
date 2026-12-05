@@ -29,6 +29,13 @@ describe("errorHandler body-parser failures", () => {
 });
 
 describe("errorHandler MCP failures", () => {
+  it("maps an offline tool server to a 503", async () => {
+    const { McpServerOfflineError } = await import("../services/errors.js");
+    const res = run(new McpServerOfflineError("tools", "tools.nmap", "Can't reach the server"));
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: "MCP_SERVER_OFFLINE" }));
+  });
+
   it("maps an MCP request failure to a 502 with its message", async () => {
     const { McpRequestError } = await import("../services/errors.js");
     const res = run(new McpRequestError('MCP server "rag": No answer within 10000 ms'));

@@ -1,4 +1,4 @@
-import { listExecutions } from "./toolManager.js";
+import { getLiveOutput, listExecutions } from "./toolManager.js";
 import { getMcpTool } from "./mcpClient.js";
 import { env } from "../config/env.js";
 import { getTask, type OrchestratorTask } from "./orchestrator.js";
@@ -6,6 +6,7 @@ import { listWorkOrders, workOrderNeedsGuidance } from "./workOrderManager.js";
 import { extractTargets } from "./scopeMatcher.js";
 import type { ExecutionRecord } from "../types/execution.js";
 import type { WorkOrder } from "../types/workOrder.js";
+import type { Mission } from "../types/mission.js";
 
 /** The work order an item belongs to, with only what a card shows. */
 export interface AttentionWorkOrder {
@@ -23,6 +24,12 @@ export interface ApprovalItem {
   workOrder?: AttentionWorkOrder;
   /** What the agent wrote alongside the request, with the tool-call JSON taken out. */
   agentText?: string;
+  /** Where the run would come from (the tool server's TOOLS_SOURCE_ADDRESS) against the addresses the
+   * mission registered. `mismatch` when the mission lists some and this run's isn't one of them (or
+   * isn't known). Absent when neither side says anything. */
+  source?: { address?: string; registered: string[]; mismatch: boolean };
+  /** A running tool's output so far (the end of it); later pieces arrive as `tool_output` events. */
+  liveOutput?: string;
 }
 
 export interface GuidanceItem {
@@ -87,7 +94,8 @@ export function lastToolProblem(task: OrchestratorTask | undefined): string | un
  * this, the dashboard's queue showed agent, command and a scope line; a paused order needing a note
  * was only reachable through Work Orders → Inspect; failed orders were a count.
  */
-export function getMissionAttention(missionId: string): MissionAttention {
+export function getMissionAttention(missionId: string, mission?: Pick<Mission, "sourceAddresses">): MissionAttention {
+  const registered = mission?.sourceAddresses ?? [];
   const workOrders = listWorkOrders(missionId);
   const tasks = new Map<string, OrchestratorTask>();
   for (const wo of workOrders) {
@@ -112,6 +120,14 @@ export function getMissionAttention(missionId: string): MissionAttention {
       workOrder: wo && summarize(wo),
       // The prose only belongs to this request while it's the one the task is paused on.
       agentText: task?.pendingExecutionId === execution.id ? agentProse(task) : undefined,
+      source:
+        execution.sourceAddress || registered.length
+          ? {
+              ...(execution.sourceAddress ? { address: execution.sourceAddress } : {}),
+              registered,
+              mismatch: registered.length > 0 && !registered.includes(execution.sourceAddress ?? ""),
+            }
+          : undefined,
     };
   };
 
@@ -120,7 +136,9 @@ export function getMissionAttention(missionId: string): MissionAttention {
 
   return {
     approvals: executions.filter((e) => e.status === "pending_confirmation").map(toItem),
-    running: executions.filter((e) => e.status === "running").map(toItem),
+    running: executions
+      .filter((e) => e.status === "running")
+      .map((e) => ({ ...toItem(e), liveOutput: getLiveOutput(e.id) || undefined })),
     guidance: workOrders.filter(workOrderNeedsGuidance).map((wo) => ({
       workOrder: summarize(wo),
       problem: lastToolProblem(tasks.get(wo.id)),

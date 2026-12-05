@@ -12,7 +12,7 @@ this file is current.
 
 ## State (2026-11-21)
 
-- Backend 979 tests, frontend 310 (2026-12-05), the RAG server 29 and the tool server 43 (Python). Both typechecks
+- Backend 990 tests, frontend 313 (2026-12-06), the RAG server 29 and the tool server 65 (Python). Both typechecks
   are clean, and oxlint reports only warnings that were already there.
 - Last full live run: 2026-11-21, a throwaway mission against `127.0.0.1` on `qwen2.5-coder:7b` with a
   16k context window. It ran to idle with 7 work orders, 6 tool runs and 5 confirmed findings. The
@@ -351,8 +351,8 @@ in control of what runs and against what.
 - `missionEvents.ts` is a small pub/sub that `missionStore` can import without a cycle. Every
   `writeMissionJson` publishes `changed` with the store name, gathered over 150 ms per store. The stream
   sends `run_state` first, then `run_state` / `chunk` (tagged with `workOrderId`) / `changed`, plus a
-  blank line every 25 s. Tool runs don't stream: a tool-server call returns its output when it
-  finishes, and the Needs-you card says so while it runs.
+  blank line every 25 s, and `tool_output` (`executionId`, `content`) while a tool runs (see "Live output
+  from tool runs" under "Knowledge base and MCP").
 - Clients **re-read a list on `changed`** rather than patching it from per-record events. That's simpler,
   and the lists are small.
 - **Output is replayed on connect.** The runner keeps the last `RUN_OUTPUT_LIMIT` (20,000) characters
@@ -583,8 +583,33 @@ in control of what runs and against what.
   row shows; with none configured, one row says to set `MCP_SERVERS`.
 - **Two timeouts:** `MCP_REQUEST_TIMEOUT_MS` bounds discovery and the knowledge-base calls,
   `MCP_TOOL_TIMEOUT_MS` (default 15 min) one tool call. The server has its own per-tool timeout too.
-- **What's left** (`TODO.md`): a scan source IP per mission. Full reasoning for the plan, and how the
-  local executor was retired, is in `docs/history/development-3-mcp-and-review.md`.
+- **An offline server is named, not "tool not found".** A server that's down has no tools in the
+  registry, so a request for `tools.nmap` used to fail as an unknown tool. `requestExecution` asks
+  `mcpClient.ts#offlineServerFor` first: if the id's prefix is a configured server that isn't online, it
+  throws `McpServerOfflineError` (503, `MCP_SERVER_OFFLINE`) with the server's last error. The task
+  pauses for guidance with that message, like any refused request.
+- **Live output from tool runs.** The tool server reads a command's stdout and stderr as they arrive
+  (`runner.py#_LiveOutput`) and sends them as MCP progress notifications, each one's `message` a piece of
+  output: the first at once, then at most every 0.5 s or 4 KB, capped at `TOOLS_MAX_OUTPUT_BYTES` like
+  the result. It answers with SSE (`json_response=False`), since a plain JSON response can't carry
+  notifications. The final result is unchanged: stdout and stderr apart, as the parsers need.
+  `callMcpTool`'s `onOutput` asks for progress (`onprogress`); `toolManager.ts` keeps the last
+  `MAX_LIVE_OUTPUT_CHARS` (64 KB) per running execution (`getLiveOutput`, dropped when it settles) and
+  publishes each piece as a `tool_output` mission event. The attention list gives a running item's output
+  so far (`liveOutput`), and the Needs-you running card appends the events for its execution. Nothing
+  is stored: the result is what's kept.
+- **Scan source address.** Some programs only accept scans from registered IPs. The tool server's
+  optional `TOOLS_SOURCE_ADDRESS` (an IP; it's never detected, since that would mean asking an outside
+  service) goes out as `_meta["8rack/source-address"]` on every tool; `mcpClient.ts` takes it only if it
+  is an IP (`McpToolInfo.sourceAddress`), and `requestExecution` stamps it on the record
+  (`ExecutionRecord.sourceAddress`). A mission lists the addresses it registered
+  (`Mission.sourceAddresses`, IPs only, in the mission editor). The approval card shows "From" and
+  warns when the mission lists addresses and the run's isn't one of them, or the server doesn't say
+  (`ApprovalItem.source.mismatch`). It warns rather than blocks: the address is the operator's
+  statement, not something 8Rack can check.
+- **What's left** (`TODO.md`): checking the fourteen newer parsers against real runs, and removing the
+  local knowledge-base index. Full reasoning for the plan, and how the local executor was retired, is
+  in `docs/history/development-3-mcp-and-review.md`.
 
 ## Frontend
 

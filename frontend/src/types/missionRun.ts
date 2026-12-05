@@ -15,6 +15,7 @@ export interface MissionRunState {
 export type MissionStreamEvent =
   | { type: "run_state"; run: MissionRunState }
   | { type: "chunk"; workOrderId?: string; content: string; replay?: boolean }
+  | { type: "tool_output"; executionId: string; content: string }
   /** `resource` is a store name (work-orders, executions, findings, assets, activity,
    * orchestrator-tasks, reports, scans, mission), or "*" after a reconnect, when anything may have
    * changed while the stream was down. */

@@ -21,6 +21,7 @@ export interface Mission {
   scope?: string[];
   outOfScope?: string[];
   rules?: string;
+  sourceAddresses?: string[];
   startDate?: number;
   status?: MissionStatus;
 }

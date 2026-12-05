@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NeedsYouQueue } from "./NeedsYouQueue";
 import { cancelExecution, confirmExecution, rejectExecution } from "../services/toolsApi";
 import { createWorkOrder, guideWorkOrder, startWorkOrder } from "../services/workOrdersApi";
-import { resetMissionEventsForTests } from "../services/missionEvents";
+import { dispatchMissionEvent, resetMissionEventsForTests } from "../services/missionEvents";
 import type { ApprovalItem, MissionAttention } from "../types/attention";
 import type { ExecutionRecord } from "../types/execution";
 import type { WorkOrder } from "../types/workOrder";
@@ -83,6 +83,21 @@ describe("NeedsYouQueue", () => {
     expect(rejectExecution).toHaveBeenCalledWith("exec-1");
   });
 
+  it("says where a run would come from, and warns when the mission didn't register that address", () => {
+    setup({
+      approvals: [
+        approval({ source: { address: "203.0.113.7", registered: ["203.0.113.7"], mismatch: false } }),
+        approval({
+          execution: execution({ id: "exec-2" }),
+          source: { address: "198.51.100.9", registered: ["203.0.113.7"], mismatch: true },
+        }),
+      ],
+    });
+    expect(screen.getByText("203.0.113.7")).toBeInTheDocument();
+    expect(screen.getByText("198.51.100.9")).toBeInTheDocument();
+    expect(screen.getByText(/isn't an address this mission registered \(203\.0\.113\.7\)/)).toBeInTheDocument();
+  });
+
   it("takes a note for an order whose tool request failed", async () => {
     vi.mocked(guideWorkOrder).mockResolvedValue(failedOrder);
     setup({ guidance: [{ workOrder: { id: "wo-2", agentId: "recon-agent", objective: "Find subdomains" }, problem: "subfinder: not found" }] });
@@ -107,11 +122,24 @@ describe("NeedsYouQueue", () => {
     expect(createWorkOrder).toHaveBeenCalledWith("m1", expect.objectContaining({ retryOf: "wo-9", objective: "Recon again" }));
   });
 
-  it("keeps a running tool with a Cancel, saying its output comes when it finishes", async () => {
-    vi.mocked(cancelExecution).mockResolvedValue(execution({ status: "cancelled" }));
+  it("says it's waiting while a running tool hasn't printed anything yet", () => {
     setup({ running: [approval({ execution: execution({ status: "running" }) })] });
+    expect(screen.getByText(/Waiting for output from the tool server/)).toBeInTheDocument();
+  });
 
-    expect(screen.getByText(/output shows when it finishes/)).toBeInTheDocument();
+  it("shows a running tool's output as it arrives, and keeps a Cancel", async () => {
+    vi.mocked(cancelExecution).mockResolvedValue(execution({ status: "cancelled" }));
+    setup({ running: [approval({ execution: execution({ status: "running" }), liveOutput: "Starting Nmap\n" })] });
+
+    expect(screen.getByLabelText("Output so far")).toHaveTextContent("Starting Nmap");
+    act(() => {
+      dispatchMissionEvent("m1", { type: "tool_output", executionId: "exec-1", content: "22/tcp open ssh\n" });
+      dispatchMissionEvent("m1", { type: "tool_output", executionId: "exec-other", content: "not this one\n" });
+      dispatchMissionEvent("m2", { type: "tool_output", executionId: "exec-1", content: "other mission\n" });
+    });
+    expect(screen.getByLabelText("Output so far")).toHaveTextContent("Starting Nmap 22/tcp open ssh");
+    expect(screen.getByLabelText("Output so far")).not.toHaveTextContent("not this one");
+    expect(screen.getByLabelText("Output so far")).not.toHaveTextContent("other mission");
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancelExecution).toHaveBeenCalledWith("exec-1");

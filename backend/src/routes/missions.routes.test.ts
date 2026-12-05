@@ -44,6 +44,17 @@ describe("/api/missions", () => {
     expect(createMission).toHaveBeenCalledWith("Acme", "", expect.objectContaining({ scope: ["example.com"] }));
   });
 
+  it("takes the mission's registered source addresses, and refuses anything but IP addresses", async () => {
+    vi.mocked(createMission).mockResolvedValue(mission());
+    expect((await server.request("POST", "/api/missions", { name: "x", sourceAddresses: [" 203.0.113.7 ", "2001:db8::1"] })).status).toBe(201);
+    expect(createMission).toHaveBeenCalledWith("x", "", expect.objectContaining({ sourceAddresses: ["203.0.113.7", "2001:db8::1"] }));
+
+    for (const sourceAddresses of ["203.0.113.7", ["my-vps"]]) {
+      const res = await server.request("POST", "/api/missions", { name: "x", sourceAddresses });
+      expect(res.status).toBe(400);
+    }
+  });
+
   it("rejects a missing name and a bad status with 400", async () => {
     expect((await server.request("POST", "/api/missions", {})).status).toBe(400);
     const res = await server.request("POST", "/api/missions", { name: "x", status: "bogus" });

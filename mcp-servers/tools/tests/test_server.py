@@ -25,11 +25,42 @@ async def test_each_listed_tool_says_whether_it_is_installed(server):
 
 
 @pytest.mark.anyio
+async def test_each_listed_tool_carries_the_source_address_when_one_is_set(tmp_path, workspace):
+    from tools_server.config import load_settings
+
+    settings = load_settings(
+        {"TOOLS_MCP_TOKEN": TOKEN, "TOOLS_WORKSPACE_ROOT": str(workspace), "TOOLS_SOURCE_ADDRESS": "203.0.113.7"},
+        env_file=tmp_path / "no.env",
+    )
+    async with Client(create_server(settings, TEST_CATALOG)) as client:
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+    assert tools["echo_test"].meta == {"8rack/installed": True, "8rack/source-address": "203.0.113.7"}
+
+
+@pytest.mark.anyio
 async def test_calling_a_tool_runs_it_and_returns_structured_output(server):
     async with Client(server) as client:
         result = await client.call_tool("echo_test", {"args": ["hello"]})
     assert result.structured_content["success"] is True
     assert result.structured_content["stdout"].strip() == "hello"
+
+
+@pytest.mark.anyio
+async def test_a_caller_that_asks_for_progress_gets_the_output_as_it_comes(settings):
+    from tools_server.catalog import CommandSpec
+
+    spec = CommandSpec(id="py_test", description="python", executable="python3")
+    messages: list[str] = []
+
+    async def on_progress(progress, total, message):
+        messages.append(message)
+
+    async with Client(create_server(settings, (spec,))) as client:
+        result = await client.call_tool(
+            "py_test", {"args": ["-c", "print('hello', flush=True)"]}, progress_callback=on_progress
+        )
+    assert "".join(messages) == "hello\n"
+    assert result.structured_content["stdout"] == "hello\n"
 
 
 @pytest.mark.anyio

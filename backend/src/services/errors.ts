@@ -83,6 +83,18 @@ export class ExecToolNotFoundError extends Error {
   }
 }
 
+/** A tool id names a configured tool server that isn't online - its tools left the registry, so the
+ * request would otherwise read as "tool not found". */
+export class McpServerOfflineError extends Error {
+  constructor(serverId: string, toolId: string, detail?: string) {
+    super(
+      `The tool server "${serverId}" is offline${detail ? ` (${detail})` : ""}, so "${toolId}" can't run now. ` +
+        "Check Tools -> MCP servers.",
+    );
+    this.name = "McpServerOfflineError";
+  }
+}
+
 export class ExecToolDisabledError extends Error {
   constructor(toolId: string) {
     super(`Tool "${toolId}" is disabled`);

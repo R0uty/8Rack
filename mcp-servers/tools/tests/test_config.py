@@ -112,3 +112,11 @@ def test_publishing_on_loopback_still_needs_a_loopback_allowed_host(workspace: P
     }
     with pytest.raises(ConfigError, match="TOOLS_MCP_ALLOWED_HOST"):
         load_settings(environ, env_file=tmp_path / "no.env")
+
+
+def test_source_address_is_optional_and_must_be_an_ip(tmp_path, workspace):
+    base = {"TOOLS_MCP_TOKEN": "x" * 32, "TOOLS_WORKSPACE_ROOT": str(workspace)}
+    assert load_settings(base, env_file=tmp_path / "no.env").source_address is None
+    assert load_settings({**base, "TOOLS_SOURCE_ADDRESS": " 2001:db8::1 "}, env_file=tmp_path / "no.env").source_address == "2001:db8::1"
+    with pytest.raises(ConfigError, match="TOOLS_SOURCE_ADDRESS"):
+        load_settings({**base, "TOOLS_SOURCE_ADDRESS": "my-vps"}, env_file=tmp_path / "no.env")

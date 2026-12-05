@@ -67,7 +67,7 @@ export async function getMission(id: string): Promise<Mission | undefined> {
 }
 
 /** Mission fields, layered onto the required name/notes at creation time - see types/mission.ts. */
-export type MissionFields = Pick<Mission, "description" | "scope" | "outOfScope" | "rules" | "startDate" | "status">;
+export type MissionFields = Pick<Mission, "description" | "scope" | "outOfScope" | "rules" | "sourceAddresses" | "startDate" | "status">;
 
 export async function createMission(name: string, notes: string, fields: Partial<MissionFields> = {}): Promise<Mission> {
   const mission: Mission = { id: randomUUID(), name, notes, createdAt: Date.now(), ...fields };
@@ -89,6 +89,7 @@ export async function updateMission(
     ...(patch.scope !== undefined ? { scope: patch.scope } : {}),
     ...(patch.outOfScope !== undefined ? { outOfScope: patch.outOfScope } : {}),
     ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
+    ...(patch.sourceAddresses !== undefined ? { sourceAddresses: patch.sourceAddresses } : {}),
     ...(patch.startDate !== undefined ? { startDate: patch.startDate } : {}),
     ...(patch.status !== undefined ? { status: patch.status } : {}),
   };

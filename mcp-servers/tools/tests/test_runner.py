@@ -93,3 +93,48 @@ async def test_an_attached_or_at_path_outside_the_workspace_is_refused(settings,
 async def test_urls_and_dns_servers_are_not_paths(settings):
     result = await run_command(ECHO, ["-uhttps://example.com/a", "@8.8.8.8", "https://example.com/?a=@/x", "-silent"], settings)
     assert result["success"] is True
+
+
+# Prints a line, waits, prints another (on stderr) - no "/" in the code, so path containment leaves it be.
+PY = CommandSpec(id="py_test", description="python", executable="python3")
+TWO_LINES = "import sys,time; print('first', flush=True); time.sleep(0.6); print('second', file=sys.stderr, flush=True)"
+
+
+@pytest.mark.anyio
+async def test_output_reaches_the_caller_while_the_command_still_runs(settings):
+    import time
+
+    seen: list[tuple[float, str]] = []
+
+    async def on_output(text: str) -> None:
+        seen.append((time.monotonic(), text))
+
+    result = await run_command(PY, ["-c", TWO_LINES], settings, on_output=on_output)
+    finished = time.monotonic()
+
+    assert "".join(text for _, text in seen) == "first\nsecond\n"
+    # The first line arrived well before the command ended.
+    assert finished - seen[0][0] > 0.4
+    # The final result still keeps stdout and stderr apart.
+    assert result["stdout"] == "first\n"
+    assert result["stderr"] == "second\n"
+
+
+@pytest.mark.anyio
+async def test_live_output_stops_at_the_output_cap(tmp_path, workspace):
+    from tools_server.config import load_settings
+    from conftest import TOKEN
+
+    settings = load_settings(
+        {"TOOLS_MCP_TOKEN": TOKEN, "TOOLS_WORKSPACE_ROOT": str(workspace), "TOOLS_MAX_OUTPUT_BYTES": "1024"},
+        env_file=tmp_path / "no.env",
+    )
+    seen: list[str] = []
+
+    async def on_output(text: str) -> None:
+        seen.append(text)
+
+    result = await run_command(PY, ["-c", "print('x' * 5000)"], settings, on_output=on_output)
+
+    assert len("".join(seen)) <= 1024
+    assert result["truncated"] is True

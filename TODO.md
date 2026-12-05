@@ -40,16 +40,16 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
       sslscan. Their tests use samples in each tool's documented format, because none of the binaries is
       installed on the 8Rack machine. Run each once on the scanning host against the local test target
       and fix any line the parser misses. Watch dalfox's PoC brackets and arjun's result lines, which
-      change between versions.
-- [ ] **Live output for tool runs.** A tool-server call returns its output only when it ends, so a
-      long scan shows nothing until then (the live-output plumbing went with the local executor).
-- [ ] **Scan source IP.** Record the scanning host's address on each mission (some programs require
-      registered source IPs) and show it on the approval card.
-- [ ] **Server unreachable.** A run whose connection drops already settles as failed, and Tools → MCP
-      servers shows the server's error. Still missing: a request for a tool on an offline server fails
-      as "tool not found" (its tools leave the registry) instead of saying the server is offline.
+      change between versions. The binaries are all in the `kali-ai` image now; the runs go through 8Rack,
+      so a human approves each one.
 - [ ] **Remove the local knowledge-base index** (`ragIndex.ts`, `backend/data/rag/`, the `ollama.ts`
-      embedding call) once the RAG server has been used for real, so there's one implementation.
+      embedding call) once the RAG server has been used for real, so there's one implementation. As of
+      2026-12-06 it is the configured knowledge base and indexed (1,143 chunks), but no mission task has
+      searched it yet.
+- [ ] **Live output, seen live.** Tested over real HTTP against a local copy of the tool server, not yet
+      on an approved scan in the `kali-ai` container. The deployed container has the new server code
+      (2026-12-06) but the `kali-ai:8rack-tools` image doesn't: recreating the container brings back the
+      old code until the image is committed again.
 - [ ] **Later, separately:** consider Ollama's native tool-calling for MCP tools instead of the
       plain-text convention.
 
