@@ -59,4 +59,20 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
+# The backend creates backend/data/api-token on its first start and keeps it; the frontend needs it,
+# so print the link that hands it over (a #fragment - it never reaches a server or a log).
+TOKEN_FILE="$ROOT_DIR/backend/data/api-token"
+for _ in $(seq 1 60); do
+  [ -s "$TOKEN_FILE" ] && break
+  sleep 0.5
+done
+if [ -s "$TOKEN_FILE" ]; then
+  echo ""
+  echo "Open 8Rack: http://localhost:5173/#token=$(tr -d '[:space:]' < "$TOKEN_FILE")"
+  echo "(Once per browser - it keeps the token. Requests without it get a 401.)"
+  echo ""
+else
+  echo "Warning: the backend hasn't written $TOKEN_FILE yet - check its output above."
+fi
+
 wait

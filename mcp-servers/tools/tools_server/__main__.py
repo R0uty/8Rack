@@ -20,7 +20,12 @@ def main() -> None:
         sys.exit(2)
 
     scheme = "https" if settings.tls_certfile else "http"
-    note = "" if (is_loopback(settings.bind_host) or settings.tls_certfile) else " (behind a TLS-terminating proxy)"
+    if is_loopback(settings.bind_host) or settings.tls_certfile:
+        note = ""
+    elif is_loopback(settings.allowed_host):
+        note = " (published on the host's loopback)"
+    else:
+        note = " (behind a TLS-terminating proxy)"
     print(
         f"tools-server: {len(catalog)} tool(s) [{', '.join(s.id for s in catalog)}] "
         f"on {scheme}://{settings.bind_host}:{settings.port}{note}; cwd {settings.workspace_root}"

@@ -54,9 +54,17 @@ stream per mission (`GET /api/missions/:id/events`), so closing the tab doesn't 
 8Rack runs real scanners and shell commands that an LLM asks for. Everything here exists to keep a human
 in control of what runs and against what.
 
-- **No authentication, so it listens on 127.0.0.1 only** (`HOST`). Since anything on the machine (or a
-  web page) could otherwise reach it, `middleware/hostCheck.ts` rejects unexpected `Host` headers (DNS
-  rebinding) and `originCheck.ts` rejects POSTs from foreign origins with a 403.
+- **No accounts, so it listens on 127.0.0.1 only** (`HOST`), and every `/api` request carries an
+  access token. Web pages are stopped by `middleware/hostCheck.ts`, which rejects unexpected `Host`
+  headers (DNS rebinding), and `originCheck.ts`, which rejects POSTs from foreign origins with a 403.
+  Other programs on this machine can send any `Host` or `Origin`, so `requireApiToken.ts` refuses any
+  `/api` request, reads included, without the `X-8Rack-Token` header (401 `API_TOKEN_REQUIRED`).
+  The token is made once and kept in `backend/data/api-token` (gitignored, mode 600,
+  `services/apiToken.ts`). `./start.sh` prints `http://localhost:5173/#token=...`; the frontend saves
+  the fragment in localStorage, takes it out of the address bar, and `apiFetch` sends it. It's a
+  fragment so it never reaches a server or a log. A link opened in a tab already showing 8Rack is caught
+  on `hashchange`. `/health` stays open. This was the audit's M2 (2026-12-05): a tool on the old
+  host-network tool server could read the whole API.
   `securityHeaders.ts` adds a strict CSP, `nosniff`, `X-Frame-Options: DENY` and related headers.
 - **A tool run needs a human's confirmation unless that tool's approval switch is off.**
   `requestExecution` only creates a `pending_confirmation` record; `confirmExecution` is the only thing
@@ -599,23 +607,31 @@ in control of what runs and against what.
 - Edits to `.env` need a backend restart; `tsx watch` doesn't watch it.
 - Nothing needs installing on this machine for tools: they all run on the tool server. The setup
   checklist (`GET /api/setup`) reports any the server lacks, with a Kali install command.
-- Don't run amass v5 on this machine or in the host-network Kali container as things stand: its
+- Don't run amass v5 on this machine or in the Kali container as things stand: its
   `amass engine` listens on `:4000` on every interface, unauthenticated, and outlives the scan. See
   the amass item in `TODO.md`. If one is left running, stop it (`ss -ltnp | grep :4000`).
-- The MCP tool server (`mcp-servers/tools/`) can run in a Kali container on the same machine. Give the
-  container `--network host` and keep `TOOLS_MCP_HOST=127.0.0.1`. That keeps it a loopback server,
-  which 8Rack accepts over plain http. On a bridge network the server would have to bind a
-  non-loopback address and so serve HTTPS, and a scan of `127.0.0.1` would hit the container
-  instead of a target on the host. Kali packages ProjectDiscovery's httpx as `httpx-toolkit`; link it
+- The MCP tool server (`mcp-servers/tools/`) runs in a Kali container on the same machine, on its own
+  Docker network with the port published only on the host's loopback (`127.0.0.1:8767:8767`), as the
+  unprivileged `tools` user, with every capability dropped but `NET_RAW` (audit M1, 2026-12-05). Inside,
+  it binds `0.0.0.0` with `TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1` and `TOOLS_MCP_ALLOWED_HOST=127.0.0.1`, so
+  8Rack still connects over plain http on loopback. Host networking used to let any tool reach 8Rack's
+  API and Ollama on 127.0.0.1; now they can't. The cost: a scan of `127.0.0.1` hits the container, and a
+  lab target on this machine has to listen on all interfaces and be scanned as `host.docker.internal`.
+  nmap's SYN scans keep working through a `cap_net_raw` file capability on `/usr/lib/nmap/nmap` (the
+  `/usr/bin/nmap` wrapper passes `--privileged` to a non-root user; `NMAP_PRIVILEGED=1` is set too), and
+  naabu's on `/usr/bin/naabu`. Kali packages ProjectDiscovery's httpx as `httpx-toolkit`; link it
   as `/usr/local/bin/httpx` so it wins over the Python `httpx`. The server's workspace is the only one
   tools see; agents ask for wordlists by a relative path (`wordlists/common.txt`), so copy them in:
   `docker cp backend/workspace/wordlists kali-ai:/workspace/8rack/`. Without that, ffuf fails on a
   missing file. `backend/workspace` (`WORKSPACE_ROOT`) is now only what the built-in knowledge-base
   index reads. The tools preamble tells the agent that tool paths are on the scanning host, relative
   to that server's workspace, and that absolute paths are refused.
-- Vite listens on `localhost`, which resolves to `::1` here, so `http://127.0.0.1:5173` is refused from
-  the Kali container. For a local web target use the backend (`http://127.0.0.1:3001`) or a server
-  bound to 127.0.0.1.
+- From the Kali container, nothing on this machine's loopback is reachable - not the backend, Vite or
+  Ollama. For a local web target, run a server bound to `0.0.0.0` and scope the mission to
+  `host.docker.internal`.
+- Manual `curl` against the backend needs the token:
+  `-H "X-8Rack-Token: $(cat backend/data/api-token)"` (plus `-H "Origin: http://localhost:5173"` on
+  POSTs, as before).
 - Starting a single work order also starts the mission's factory run, and the Director may seed more
   orders. On a throwaway mission, stop it (`POST /api/missions/:id/factory/stop`) when you're done.
 - Once `MCP_RAG_SERVER` is set, knowledge-base search fails whenever the RAG server is down; it doesn't

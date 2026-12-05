@@ -7,13 +7,9 @@ design change in `DEVELOPMENT.md` if there is one.
 
 ## Security (audit of 2026-12-05)
 
-Details, proof and fixes are in `docs/security-audit-2026-12-05.md`. H1 and H2 are fixed (see
-`docs/history/development-3-mcp-and-review.md`).
+Details, proof and fixes are in `docs/security-audit-2026-12-05.md`. H1, H2, M1 and M2 are fixed
+(see `docs/history/development-3-mcp-and-review.md`).
 
-- [ ] **M1: the Kali container runs as root on the host network.** Add an unprivileged user and a bridge
-      network (publish 8767 on loopback), or firewall loopback from inside the container.
-- [ ] **M2: no-Origin requests drive the whole API.** Add a per-run secret header on state-changing
-      routes, or require `Origin` on non-GET requests.
 - [ ] **L1: npm audit advisories** (body-parser, qs, proxy-addr in the server; the rest dev tooling).
 - [ ] **L2: downloaded reports keep agent-chosen image URLs.** Rewrite images to links in agent-written
       sections.
@@ -100,9 +96,10 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
       remote images, but a local model can still follow injected text. The approval gate on every
       real tool run is the control that matters, and tools whose approval switch is off don't have it:
       scope is what holds them to the mission's targets.
-- [ ] **No authentication.** Safety rests on listening on 127.0.0.1 plus the host and origin checks.
-      Anything that changes that (binding to a LAN address, a reverse proxy) needs real auth first,
-      since `POST/PUT /api/agents` can rewrite an agent's prompt and tool list.
+- [ ] **No accounts.** Safety rests on listening on 127.0.0.1, the host and origin checks, and one
+      shared access token (`backend/data/api-token`) that any program running as this user can read.
+      Anything that widens that (binding to a LAN address, a reverse proxy, several users) needs real
+      auth first, since `POST/PUT /api/agents` can rewrite an agent's prompt and tool list.
 
 ## Not yet seen live (tests only)
 
@@ -117,7 +114,7 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
       (the Kali package, now installed in the `kali-ai:8rack-tools` image) and dropped:
   - **It exposes a service.** `amass enum` starts an `amass engine` daemon that listens on `:4000`
     on every interface, with no authentication and no option to bind loopback, and it keeps running
-    after the scan. With the container on host networking (or amass installed here), anyone on the
+    after the scan. With a container on host networking (as the Kali one was) or amass installed here, anyone on the
     local network can read the results and start scans from this machine's address.
   - **8Rack gets no output.** `enum` ignored `-timeout 5` and was still running after 7 minutes, and it
     prints nothing until it finishes; the names it had found were only in its database

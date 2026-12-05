@@ -55,3 +55,16 @@ describe("PATCH /api/mcp/tools/:id", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("the access token", () => {
+  it("is required on every /api route, reads included", async () => {
+    const res = await server.request("GET", "/api/mcp/servers", undefined, { "X-8Rack-Token": "" });
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("API_TOKEN_REQUIRED");
+  });
+
+  it("isn't needed for the health check", async () => {
+    const res = await server.request("GET", "/health", undefined, { "X-8Rack-Token": "" });
+    expect(res.status).toBe(200);
+  });
+});

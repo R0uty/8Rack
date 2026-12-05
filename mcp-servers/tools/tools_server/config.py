@@ -125,11 +125,21 @@ def load_settings(environ: Mapping[str, str] | None = None, env_file: Path = SER
     # 8Rack refuses plain http to anything but localhost, so a non-loopback bind has to serve HTTPS -
     # either directly (TLS cert/key here) or behind a TLS-terminating proxy the operator vouches for.
     behind_proxy = get("TOOLS_MCP_BEHIND_TLS_PROXY").lower() in {"1", "true", "yes"}
-    if not is_loopback(bind_host) and tls_certfile is None and not behind_proxy:
+    # In a container on its own Docker network the server has to bind the container's interface, but
+    # Docker publishes the port only on the host's 127.0.0.1 (compose "127.0.0.1:8767:8767"), so 8Rack
+    # still connects over loopback - by that name, which the Host check then has to expect.
+    published_on_loopback = get("TOOLS_MCP_PUBLISHED_ON_LOOPBACK").lower() in {"1", "true", "yes"}
+    if published_on_loopback and not is_loopback(allowed_host):
+        raise ConfigError(
+            "TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1 needs TOOLS_MCP_ALLOWED_HOST=127.0.0.1 (the name 8Rack connects "
+            "by on the host), or the Host check refuses every request."
+        )
+    if not is_loopback(bind_host) and tls_certfile is None and not behind_proxy and not published_on_loopback:
         raise ConfigError(
             f"TOOLS_MCP_HOST={bind_host} is not loopback, so the connection must be HTTPS. Set "
             "TOOLS_MCP_TLS_CERTFILE/TOOLS_MCP_TLS_KEYFILE to serve TLS directly, or set "
-            "TOOLS_MCP_BEHIND_TLS_PROXY=1 if a TLS-terminating proxy sits in front."
+            "TOOLS_MCP_BEHIND_TLS_PROXY=1 if a TLS-terminating proxy sits in front, or "
+            "TOOLS_MCP_PUBLISHED_ON_LOOPBACK=1 in a container whose port is published only on the host's 127.0.0.1."
         )
 
     return Settings(
