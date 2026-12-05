@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Power, RefreshCw } from "lucide-react";
+import { Power, RefreshCw, ShieldCheck } from "lucide-react";
 import { useMcpServers } from "../hooks/useMcpServers";
 import { Button, GlassPanel, IconButton, Notice, SectionHeading, Skeleton, StatusPill, type Tone } from "./ui";
 import { relativeTime } from "../lib/relativeTime";
@@ -15,11 +15,12 @@ const STATE: Record<McpServerState, { tone: Tone; label: string }> = {
 /**
  * The MCP servers named in the backend's .env and the tools each one offers (see
  * backend/src/services/mcpClient.ts). A discovered tool starts disabled; enabling it here lets agents
- * call it through the normal approval + scope flow - the same gate every local tool goes through. The
- * knowledge base server's tools have no switch: 8Rack calls them itself, through search_knowledge_base.
+ * call it. Each tool also has an approval switch: one that asks first waits for a human in the
+ * Needs-you queue, one that doesn't runs as soon as an agent asks. Scope is checked either way. The
+ * knowledge base server's tools have no switches: 8Rack calls them itself, through search_knowledge_base.
  */
 export function McpServersPanel() {
-  const { servers, loading, checking, error, check, toggleTool } = useMcpServers();
+  const { servers, loading, checking, error, check, toggleTool, toggleApproval } = useMcpServers();
   const [toggleError, setToggleError] = useState<string | null>(null);
 
   return (
@@ -61,7 +62,8 @@ export function McpServersPanel() {
       {servers && servers.length > 0 && (
         <div className="flex flex-col gap-3">
           <p className="text-xs text-muted">
-            Enable a tool to let agents call it. Every call still needs human approval and stays within mission scope.
+            Enable a tool to let agents call it. Tools marked "asks first" wait for your approval before each run; the
+            rest run as soon as an agent asks. Every run stays within mission scope.
           </p>
           {servers.map((server) => (
             <ServerCard
@@ -75,6 +77,14 @@ export function McpServersPanel() {
                   setToggleError(err instanceof Error ? err.message : "Failed to toggle the tool");
                 }
               }}
+              onToggleApproval={async (id, requiresApproval) => {
+                setToggleError(null);
+                try {
+                  await toggleApproval(id, requiresApproval);
+                } catch (err) {
+                  setToggleError(err instanceof Error ? err.message : "Failed to change the tool's approval");
+                }
+              }}
             />
           ))}
         </div>
@@ -83,7 +93,9 @@ export function McpServersPanel() {
   );
 }
 
-function ServerCard({ server, onToggle }: { server: McpServerStatus; onToggle: (id: string, enabled: boolean) => Promise<void> }) {
+type Toggle = (id: string, value: boolean) => Promise<void>;
+
+function ServerCard({ server, onToggle, onToggleApproval }: { server: McpServerStatus; onToggle: Toggle; onToggleApproval: Toggle }) {
   const state = STATE[server.state];
   return (
     <GlassPanel padding="md">
@@ -112,7 +124,12 @@ function ServerCard({ server, onToggle }: { server: McpServerStatus; onToggle: (
           {server.tools.length > 0 && (
             <ul className="mt-2 flex flex-col gap-1.5">
               {server.tools.map((tool) => (
-                <ToolRow key={tool.id} tool={tool} onToggle={server.knowledgeBase ? undefined : onToggle} />
+                <ToolRow
+                  key={tool.id}
+                  tool={tool}
+                  onToggle={server.knowledgeBase ? undefined : onToggle}
+                  onToggleApproval={server.knowledgeBase ? undefined : onToggleApproval}
+                />
               ))}
             </ul>
           )}
@@ -123,9 +140,17 @@ function ServerCard({ server, onToggle }: { server: McpServerStatus; onToggle: (
 }
 
 /** Without onToggle (the knowledge base server's tools) the row is listed for review only. */
-function ToolRow({ tool, onToggle }: { tool: McpToolInfo; onToggle?: (id: string, enabled: boolean) => Promise<void> }) {
+function ToolRow({ tool, onToggle, onToggleApproval }: { tool: McpToolInfo; onToggle?: Toggle; onToggleApproval?: Toggle }) {
   const [pending, setPending] = useState(false);
-  if (!onToggle) {
+  const run = async (action: () => Promise<void>) => {
+    setPending(true);
+    try {
+      await action();
+    } finally {
+      setPending(false);
+    }
+  };
+  if (!onToggle || !onToggleApproval) {
     return (
       <li className="min-w-0 text-xs">
         <span className="font-mono text-text">{tool.name}</span>
@@ -141,14 +166,15 @@ function ToolRow({ tool, onToggle }: { tool: McpToolInfo; onToggle?: (id: string
         size="sm"
         active={tool.enabled}
         disabled={pending}
-        onClick={async () => {
-          setPending(true);
-          try {
-            await onToggle(tool.id, !tool.enabled);
-          } finally {
-            setPending(false);
-          }
-        }}
+        onClick={() => run(() => onToggle(tool.id, !tool.enabled))}
+      />
+      <IconButton
+        icon={ShieldCheck}
+        label={tool.requiresApproval ? `Run ${tool.name} without asking` : `Ask before running ${tool.name}`}
+        size="sm"
+        active={tool.requiresApproval}
+        disabled={pending}
+        onClick={() => run(() => onToggleApproval(tool.id, !tool.requiresApproval))}
       />
       <div className="min-w-0 flex-1">
         <span className="font-mono text-text">{tool.name}</span>
@@ -161,6 +187,9 @@ function ToolRow({ tool, onToggle }: { tool: McpToolInfo; onToggle?: (id: string
             disabled
           </StatusPill>
         )}
+        <StatusPill tone={tool.requiresApproval ? "neutral" : "info"} dot={false} className="ml-1.5 px-1.5 py-0.5">
+          {tool.requiresApproval ? "asks first" : "runs without asking"}
+        </StatusPill>
         {tool.installed === false && (
           <StatusPill tone="warning" dot={false} className="ml-1.5 px-1.5 py-0.5">
             not installed
