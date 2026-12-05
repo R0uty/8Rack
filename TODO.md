@@ -23,6 +23,8 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
 - [ ] **Duplicate assets under different names.** One port showed up as `port 3001/tcp`,
       `service 3001/tcp:http`, `service 3001` and `service http`. Normalize agent `upsert_asset` values
       against the parser-recorded port/service assets.
+- [ ] **A bare `localhost` isn't a target to the scope matcher.** With `localhost` in scope, `dig +short
+      localhost A` was refused as "no identifiable target" (2026-12-05); `127.0.0.1` works.
 - [ ] **Scope by port and path.** Scope entries with a port or path are accepted, but only the host is
       enforced. The editor warns on each such line. Seen live: with rules naming one port, recon scanned
       the top 1000.

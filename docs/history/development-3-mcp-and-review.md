@@ -1417,3 +1417,33 @@ was committed:
 The parser was never checked against real output, so it went too. `tools.amass` was enabled briefly
 and disabled again before any agent ran it. The amass binary stays in the `kali-ai:8rack-tools` image;
 nothing calls it. What using it would take is in `TODO.md`.
+
+## Tools can run without asking (2026-12-05)
+
+Approving every run was slowing missions down on lookups that can't change anything, so each MCP tool
+now has an approval switch beside its enable switch (Tools → MCP servers), saved and global.
+
+- **Defaults:** off for passive lookups and read-only workspace tools (dig, whois, nslookup, subfinder,
+  dnsx, gau, waybackurls, httpx, whatweb, wafw00f, sslscan, http_request, read_file, list_directory,
+  search_files, grep), on for everything else. A saved choice wins. The stored format became
+  `{"<id>": {"enabled", "requiresApproval"}}`; the old plain-boolean file still loads.
+- **How it runs:** `requestExecution` still creates the pending record, with its scope, argument and
+  privilege checks. When the tool's switch is off, the Orchestrator confirms it itself
+  (`runWithoutAsking`), which checks scope again, then carries on with the result in the same step. A
+  run that can't start, or whose scope check only warned, stays pending for a human; a cancel that
+  lands while it runs isn't undone.
+- **Audit:** each such run is a `tool_auto_approved` activity event, labelled "no approval", written once
+  the run has started.
+- **Review fixes before merge:** the first version resumed through a second `advanceTask`, which reset the
+  task's run clock, so a chain of no-approval runs barely counted toward `MAX_ORCHESTRATOR_TASK_TIME_MS`;
+  it ran despite a scope warning; and it logged the event before the run started.
+- **What it gives up:** the per-run approval was the control against a model following text a target
+  planted in tool output. For the no-approval tools, scope is now what limits that.
+
+Live check: a throwaway mission scoped to `127.0.0.1`; a Recon Agent order asked for
+`tools.dig -x 127.0.0.1`, which ran with no approval card, was logged as `tool_auto_approved`, and its
+output became a finding. A bare `localhost` in the arguments wasn't recognized as a target, so under a
+strict scope it was refused; that's the scope matcher's existing behaviour, not new.
+
+Tests: backend 825, frontend 289.
+

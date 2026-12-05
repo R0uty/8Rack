@@ -25,6 +25,7 @@ const EVENT_TONE: Record<MissionEventType, Tone> = {
   report_generated: "primary",
   report_status_changed: "neutral",
   scope_blocked: "critical",
+  tool_auto_approved: "info",
 };
 
 const EVENT_LABEL: Record<MissionEventType, string> = {
@@ -43,6 +44,7 @@ const EVENT_LABEL: Record<MissionEventType, string> = {
   report_generated: "report",
   report_status_changed: "report",
   scope_blocked: "scope",
+  tool_auto_approved: "no approval",
 };
 
 /**

@@ -19,6 +19,7 @@ const mcpTool = (name: string, enabled: boolean, installed?: boolean): McpToolIn
   name,
   description: "",
   enabled,
+  requiresApproval: true,
   ...(installed !== undefined ? { installed } : {}),
 });
 const toolServer = (overrides: Partial<McpServerStatus> = {}): McpServerStatus => ({

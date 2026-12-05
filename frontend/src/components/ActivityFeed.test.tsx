@@ -53,4 +53,16 @@ describe("ActivityFeed", () => {
     expect(screen.getByText("Execution blocked - target outside scope")).toBeInTheDocument();
     expect(screen.getByText("scope")).toBeInTheDocument();
   });
+
+  it("labels a tool run that didn't ask for approval", () => {
+    render(
+      <ActivityFeed
+        events={[fixtureEvent({ type: "tool_auto_approved", summary: "Ran tools.dig without asking: [mcp:tools] dig example.com" })]}
+        loading={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByText(/Ran tools\.dig without asking/)).toBeInTheDocument();
+    expect(screen.getByText("no approval")).toBeInTheDocument();
+  });
 });

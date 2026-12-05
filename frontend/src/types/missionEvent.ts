@@ -13,7 +13,8 @@ export type MissionEventType =
   | "finding_validated"
   | "report_generated"
   | "report_status_changed"
-  | "scope_blocked";
+  | "scope_blocked"
+  | "tool_auto_approved";
 
 export interface MissionEvent {
   id: string;

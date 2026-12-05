@@ -632,8 +632,9 @@ async function checkExecutionScope(missionId: string, toolId: string, args: stri
  * Validates and parks an MCP tool request as `pending_confirmation` - the same approval gate a local
  * tool goes through, so the model-asks/human-approves/then-it-runs flow is identical. No local path
  * containment or executable resolution (the scanning host owns its own filesystem and binaries), but
- * the scope check still runs, keyed on the arguments. MCP tools always require confirmation: the
- * approval gate is 8Rack's, and the server can't tell an approved call from an unapproved one.
+ * the scope check still runs, keyed on the arguments. The approval gate is 8Rack's - the server can't
+ * tell an approved call from an unapproved one - and a tool whose approval switch is off is confirmed
+ * by the Orchestrator instead of a human (orchestrator.ts#runWithoutAsking).
  */
 async function requestMcpExecution(body: ToolRequestBody, mcpTool: McpTool): Promise<ExecutionRecord> {
   if (!mcpTool.enabled) throw new ExecToolDisabledError(mcpTool.id);
@@ -737,11 +738,15 @@ export async function requestExecution(body: ToolRequestBody): Promise<Execution
 const confirmingExecutions = new Set<string>();
 
 /** `onStarted` fires once the process is spawned, past every check that can refuse the confirm - so a
- * caller can answer the HTTP request then and let the run finish in the background. */
+ * caller can answer the HTTP request then and let the run finish in the background.
+ * `refuseScopeWarning` is for a confirm no human looked at (orchestrator.ts#runWithoutAsking): a scope
+ * check that only produced a warning (mission not loadable, no target under no allowlist) is something
+ * a human should see, so the confirm is refused and the record stays pending for one. */
 export async function confirmExecution(
   id: string,
   onOutput?: (chunk: OutputChunk) => void,
   onStarted?: (record: ExecutionRecord) => void,
+  options: { refuseScopeWarning?: boolean } = {},
 ): Promise<ExecutionRecord> {
   const record = executions.get(id);
   if (!record) throw new ExecutionNotFoundError(id);
@@ -759,6 +764,9 @@ export async function confirmExecution(
       record.scopeWarning = await checkExecutionScope(record.missionId, record.toolId, record.arguments);
       if (record.status !== "pending_confirmation" || !executions.has(id)) {
         throw new InvalidToolArgumentsError(`Execution "${id}" is not pending confirmation (status: ${record.status})`);
+      }
+      if (options.refuseScopeWarning && record.scopeWarning) {
+        throw new InvalidToolArgumentsError(`Not run without approval - the scope check needs a human: ${record.scopeWarning}`);
       }
       return await runMcpRecord(record, onStarted);
     } finally {
