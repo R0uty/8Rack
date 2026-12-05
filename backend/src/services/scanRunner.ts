@@ -4,10 +4,9 @@ import {
   cancelExecution,
   confirmExecution,
   rejectExecution,
-  getExecTool,
-  listExecToolsWithStatus,
   requestExecution,
 } from "./toolManager.js";
+import { listMcpTools, type McpTool } from "./mcpClient.js";
 import { listMissionIds, readMissionJson, writeMissionJson } from "./missionStore.js";
 import { onMissionDeleted } from "./missionManager.js";
 import {
@@ -35,8 +34,20 @@ function substituteTarget(args: string[], target: string): string[] {
   return args.map((a) => a.replaceAll("{target}", target));
 }
 
+/** A profile step names a tool by its name on the tool server (`nmap`), not by `<server>.<tool>`:
+ * the server id comes from `.env`. Prefer a runnable match (enabled, installed); otherwise any
+ * listed one, so the preview can say why it won't run. */
+function resolveStepTool(name: string): McpTool | undefined {
+  const tools = listMcpTools().filter((t) => t.toolName === name);
+  return tools.find((t) => t.enabled && t.installed !== false) ?? tools[0];
+}
+
+function isRunnable(tool: McpTool | undefined): boolean {
+  return !!tool && tool.enabled && tool.installed !== false;
+}
+
 function stepLabel(step: ScanProfileStep): string {
-  return step.label ?? getExecTool(step.toolId)?.name ?? step.toolId;
+  return step.label ?? step.toolId;
 }
 
 function missionScans(missionId: string): ScanRun[] {
@@ -114,23 +125,23 @@ function requireTarget(target: string): string {
 export function previewScan(profileId: string, targetInput: string): ScanPreview {
   const profile = requireProfile(profileId);
   const target = requireTarget(targetInput);
-  const toolsWithStatus = listExecToolsWithStatus();
+  const anyServer = listMcpTools().length > 0;
 
   return {
     profile: { id: profile.id, name: profile.name, description: profile.description, icon: profile.icon },
     target,
     steps: profile.steps.map((step) => {
-      const tool = toolsWithStatus.find((t) => t.id === step.toolId);
+      const tool = resolveStepTool(step.toolId);
       const args = substituteTarget(step.arguments, target);
       const resolvedCommand = tool
-        ? [tool.executable, ...tool.defaultArguments, ...args].join(" ")
-        : `${step.toolId} (unregistered tool)`;
+        ? [`[mcp:${tool.serverId}]`, tool.toolName, ...args].join(" ")
+        : `${step.toolId} (${anyServer ? "not on a tool server" : "no tool server online"})`;
       return {
-        toolId: step.toolId,
+        toolId: tool?.id ?? step.toolId,
         label: stepLabel(step),
         arguments: args,
         resolvedCommand,
-        available: tool?.availability === "available",
+        available: isRunnable(tool),
       };
     }),
   };
@@ -169,7 +180,7 @@ export async function createScanRun(
     target,
     status: "running",
     steps: profile.steps.map((step) => ({
-      toolId: step.toolId,
+      toolId: resolveStepTool(step.toolId)?.id ?? step.toolId,
       label: stepLabel(step),
       arguments: substituteTarget(step.arguments, target),
       status: "pending",

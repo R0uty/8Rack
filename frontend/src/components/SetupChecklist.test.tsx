@@ -11,13 +11,10 @@ const mockFetch = vi.mocked(fetchSetupStatus);
 const notReady: SetupStatus = {
   ollama: { id: "ollama", label: "Ollama", state: "ok", detail: "Reachable" },
   models: [{ id: "model:qwen", label: "qwen2.5:14b", state: "missing", detail: "Used by Validator", fix: "ollama pull qwen2.5:14b" }],
-  tools: [
-    { id: "tool:nmap", label: "nmap", state: "ok" },
-    { id: "tool:katana", label: "katana", state: "missing", fix: "go install katana" },
-  ],
   toolServers: [
     { id: "mcp:tools", label: 'Tool server "tools"', state: "ok", detail: "Online, 1 of 2 enabled tools installed" },
     { id: "mcp-tool:tools.nikto", label: "tools.nikto", state: "missing", fix: "sudo apt install nikto" },
+    { id: "needed:katana", label: "katana", state: "missing", detail: "Needed by Web App Scan", fix: "sudo apt install katana" },
   ],
   ready: false,
 };
@@ -29,7 +26,7 @@ beforeEach(() => {
 
 describe("SetupChecklist", () => {
   it("renders nothing once everything is ready", async () => {
-    mockFetch.mockResolvedValue({ ...notReady, models: [], tools: [], toolServers: [], ready: true });
+    mockFetch.mockResolvedValue({ ...notReady, models: [], toolServers: [], ready: true });
     const { container } = render(<SetupChecklist />);
     await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
@@ -40,9 +37,10 @@ describe("SetupChecklist", () => {
     render(<SetupChecklist />);
     expect(await screen.findByRole("region", { name: "Setup checklist" })).toBeInTheDocument();
     expect(screen.getByText("ollama pull qwen2.5:14b")).toBeInTheDocument();
-    expect(screen.getByText("go install katana")).toBeInTheDocument();
+    expect(screen.getByText("sudo apt install katana")).toBeInTheDocument();
     expect(screen.getByText("sudo apt install nikto")).toBeInTheDocument();
-    expect(screen.getAllByText(/1 of 2 need attention/)).toHaveLength(2);
+    expect(screen.getByText(/1 of 1 need attention/)).toBeInTheDocument();
+    expect(screen.getByText(/2 of 3 need attention/)).toBeInTheDocument();
   });
 
   it("stays hidden until a different gap appears", async () => {
@@ -56,7 +54,7 @@ describe("SetupChecklist", () => {
     await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("region", { name: "Setup checklist" })).not.toBeInTheDocument();
 
-    mockFetch.mockResolvedValue({ ...notReady, tools: [...notReady.tools, { id: "tool:amass", label: "amass", state: "missing" }] });
+    mockFetch.mockResolvedValue({ ...notReady, toolServers: [...notReady.toolServers, { id: "needed:dig", label: "dig", state: "missing" }] });
     render(<SetupChecklist />);
     expect(await screen.findByRole("region", { name: "Setup checklist" })).toBeInTheDocument();
   });

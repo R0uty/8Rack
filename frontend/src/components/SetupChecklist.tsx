@@ -9,7 +9,7 @@ import type { SetupItem, SetupStatus } from "../types/setup";
 const HIDDEN_KEY = "8rack.setupChecklistHidden";
 
 function gapsKey(status: SetupStatus): string {
-  return [status.ollama, ...status.models, ...status.tools, ...status.toolServers]
+  return [status.ollama, ...status.models, ...status.toolServers]
     .filter((i) => i.state !== "ok")
     .map((i) => i.id)
     .sort()
@@ -130,7 +130,6 @@ export function SetupChecklist() {
         <Item item={status.ollama} />
       </ul>
       <Group title="Models" items={status.models} defaultOpen={status.models.some((m) => m.state === "missing")} />
-      <Group title="Recon tools" items={status.tools} defaultOpen={status.tools.some((t) => t.state === "missing")} />
       <Group
         title="Tool servers"
         items={status.toolServers}

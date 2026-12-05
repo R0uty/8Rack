@@ -88,9 +88,19 @@ describe("SCENARIOS", () => {
     expect(recordScenario.expected("create_finding", [])).toBe(true);
     expect(recordScenario.expected("nmap", [])).toBe(false);
     const start = SCENARIOS.find((s) => s.id === "recon-start")!;
-    expect(start.expected("nmap", [])).toBe(true);
-    expect(start.expected("read_file", [])).toBe(false);
+    expect(start.expected("tools.nmap", [])).toBe(true);
+    expect(start.expected("tools.read_file", [])).toBe(false);
+    expect(start.expected("tools.grep", [])).toBe(false);
     expect(start.expected("create_finding", [])).toBe(false);
+  });
+
+  it("replays earlier tool calls by their tool-server id", () => {
+    const replayed = SCENARIOS.flatMap((s) => s.messages)
+      .filter((m) => m.role === "assistant")
+      .map((m) => /"tool"\s*:\s*"([^"]+)"/.exec(m.content)?.[1])
+      .filter((t): t is string => !!t && !["create_finding", "upsert_asset", "validate_finding", "query_findings"].includes(t));
+    expect(replayed.length).toBeGreaterThan(0);
+    expect(replayed.every((t) => t.startsWith("tools."))).toBe(true);
   });
 
   it("expects a real duplicate to be called one, naming the earlier finding", () => {
