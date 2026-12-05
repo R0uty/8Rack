@@ -60,3 +60,18 @@ def test_curl_cant_read_a_config_or_leave_http():
 def test_write_file_takes_its_content_on_stdin():
     assert _spec("write_file").stdin_param == "content"
     assert all(spec.stdin_param is None for spec in default_catalog() if spec.id != "write_file")
+
+
+def test_curl_cant_reach_a_config_through_an_attached_or_bundled_flag():
+    for tool in ("curl", "http_request"):
+        spec = _spec(tool)
+        for arg in ("-Kcfg.txt", "-sK", "-sKcfg.txt"):
+            assert blocked_arg(spec, [arg, "https://example.com"]) == arg
+        assert blocked_arg(spec, ["-s", "-H", "X-Kind: a", "https://example.com"]) is None
+
+
+def test_http_request_only_reads():
+    spec = _spec("http_request")
+    for args in (["-X", "POST"], ["-d", "a=1"], ["--data-raw=a"], ["-dx"], ["-F", "f=@x"], ["-T", "x"], ["-o", "x"], ["-sO"], ["--json", "{}"]):
+        assert blocked_arg(spec, [*args, "https://example.com"]) is not None, args
+    assert blocked_arg(spec, ["-L", "-H", "Accept: */*", "https://example.com"]) is None

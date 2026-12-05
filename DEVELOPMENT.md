@@ -418,13 +418,23 @@ in control of what runs and against what.
     - whatweb: `--custom-plugin`;
     - wpscan: password attacks;
     - dalfox: `server` mode;
-    - curl and http_request: `-K`/`--config` and changing `--proto`/`--proto-redir`; both always run with
-      `--proto =http,https --proto-redir =http,https`, so a `file://` URL can't read the host's disk;
+    - curl and http_request: `-K`/`--config` (also attached or bundled, as `-Kfile` or `-sK`) and
+      changing `--proto`/`--proto-redir`; both always run with `--proto =http,https --proto-redir
+      =http,https`, so a `file://` URL can't read the host's disk;
+    - http_request also refuses every option that sends a body, sets a method, uploads or writes a file
+      (`-X`, `-d`/`--data*`, `--json`, `-F`, `-T`, `-o`, `-O`...), because it runs without approval by
+      default: it only reads. curl, which asks first, takes them;
     - search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls`
       options.
 
+    Path containment looks inside arguments too: the value of `--opt=value`, a value attached to a short
+    option (`-o../x`) and a file named after curl's `@` (`@file`, `-d@file`, `name=@file`) must all
+    resolve inside the workspace.
+
     write_file takes a second parameter, `content`, piped to `tee`'s stdin
-    (`toolManager.ts#STDIN_TOOL_NAMES`).
+    (`toolManager.ts#STDIN_TOOL_NAMES`). The content is required on both sides: an agent's write_file
+    with no content is refused at request time (it would empty the file), and the preamble tells the
+    model the shape, `arguments: [path, content]`.
 
     A human approves most calls anyway, but a card full of flags is easy to wave through, and none of
     these options is needed to find or show a bug.

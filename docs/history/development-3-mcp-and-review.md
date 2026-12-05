@@ -1493,3 +1493,20 @@ from the recorded `[mcp:tools] httpx` run. Seen on the way: the Vite dev server 
 request in the queue (`TODO.md`).
 
 Tests: backend 801, frontend 285, tool server 43.
+
+Final review (a fresh reviewer over the whole branch) found two problems, fixed before the PR:
+- **curl's argument filter could be bypassed, on a tool that runs without approval.** `blocked_args`
+  matched only `-K` on its own, so `-Kcfg` and `-sK cfg` read a config file that turned `file://`
+  back on; and path containment looked only at whole arguments, so `-o../x`, `-T/etc/x`, `@/etc/x`,
+  `-d@/proc/self/environ` and `name=@/etc/x` all passed. http_request, approval off by default, took
+  every curl option, so a prompt-injected agent could send the tool server's files to a target or
+  write outside the workspace without a human seeing it. Now: `blocked_short_flags` refuses a letter
+  however it's written (curl: `K`), http_request refuses every method, body, upload and output option
+  (it only reads; curl asks first), and containment checks `--opt=value`, attached short-option values
+  and anything after `@`.
+- **write_file could empty a file.** The old local tool's usage hint, which told the model to send
+  `[path, content]`, went with the local executor, so a model sending only the path got a `tee` with
+  no input. The preamble now says the shape, the request is refused without content, and the server's
+  `content` parameter is required.
+
+Tests after the fixes: backend 803, tool server 54.

@@ -38,6 +38,27 @@ def _looks_like_path(arg: str) -> bool:
     return "/" in arg or arg in {".", ".."}
 
 
+def _path_candidates(arg: str) -> list[str]:
+    """Every part of an argument a tool might open as a file: the argument itself, the value of
+    "--opt=value", the value attached to a short option ("-o../x"), and whatever follows curl's "@"
+    (read-this-file) marker, as "@file", "-d@file" or "name=@file". A URL's own "@" is its userinfo or
+    a query value, not a file."""
+
+    values = [arg]
+    if arg.startswith("--") and "=" in arg:
+        values.append(arg.split("=", 1)[1])
+    elif arg.startswith("-") and not arg.startswith("--") and len(arg) > 2:
+        values.append(arg[2:])
+    for value in list(values):
+        if "://" in value:
+            continue
+        if value.startswith("@"):
+            values.append(value[1:])
+        elif "=@" in value:
+            values.append(value.split("=@", 1)[1])
+    return values
+
+
 def _assert_args_contained(args: list[str], workspace_root: Path) -> None:
     """Mirrors 8Rack's toolManager path check, for this server's own filesystem. A path-shaped argument
     must resolve inside the workspace; a leading "~" is refused outright (it isn't tilde-expanded here,
@@ -49,11 +70,14 @@ def _assert_args_contained(args: list[str], workspace_root: Path) -> None:
             raise ToolError("every argument must be a string")
         if arg.startswith("~"):
             raise ToolError(f'argument "{arg}" starts with "~" - use an absolute or workspace-relative path instead')
-        if not _looks_like_path(arg):
-            continue
-        resolved = Path(os.path.realpath(real_base / arg))
-        if resolved != real_base and real_base not in resolved.parents:
-            raise ToolError(f'argument "{arg}" resolves outside the workspace root ({real_base})')
+        for value in _path_candidates(arg):
+            if value.startswith("~"):
+                raise ToolError(f'argument "{arg}" starts with "~" - use an absolute or workspace-relative path instead')
+            if not _looks_like_path(value):
+                continue
+            resolved = Path(os.path.realpath(real_base / value))
+            if resolved != real_base and real_base not in resolved.parents:
+                raise ToolError(f'argument "{arg}" resolves outside the workspace root ({real_base})')
 
 
 def _truncate(data: bytes, limit: int) -> tuple[str, bool]:

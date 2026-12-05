@@ -214,8 +214,14 @@ describe("resolvedCommand stdin visibility (write_file)", () => {
     expect(record.resolvedCommand).toMatch(/\(stdin: 6 bytes\)$/);
   });
 
-  it("adds no annotation at all when no stdin is supplied", async () => {
-    const record = await requestExecution({ tool: "tools.write_file", arguments: ["notes.txt"], missionId: "p" });
+  it("refuses a write_file with no content, which would empty the file", async () => {
+    await expect(requestExecution({ tool: "tools.write_file", arguments: ["notes.txt"], missionId: "p" })).rejects.toThrow(
+      /needs its content/,
+    );
+  });
+
+  it("adds no annotation for a tool that takes no stdin", async () => {
+    const record = await requestExecution({ tool: "tools.read_file", arguments: ["notes.txt"], missionId: "p", stdin: "x" });
     expect(record.resolvedCommand).not.toContain("stdin");
   });
 });

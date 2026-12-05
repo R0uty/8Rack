@@ -324,6 +324,16 @@ describe("createTask", () => {
     return { id, serverId, toolName, description: `${toolName} on the scanning host.`, enabled, requiresApproval };
   };
 
+  it("tells the agent write_file takes [path, content]", async () => {
+    mockListMcpTools.mockReturnValueOnce([mcpTool("tools.write_file", true)]);
+    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
+
+    await createTask("test-agent", "objective", "proj-1");
+
+    const [[request]] = mockStreamAgentChat.mock.calls;
+    expect(request.toolsPreamble).toContain('{"tool": "tools.write_file", "arguments": ["<path>", "<content>"]}');
+  });
+
   it("doesn't tell the agent a tool that runs without asking needs approval", async () => {
     mockListMcpTools.mockReturnValueOnce([mcpTool("tools.dig", true, false)]);
     mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));

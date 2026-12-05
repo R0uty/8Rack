@@ -106,3 +106,12 @@ async def test_write_file_takes_content(settings):
     write_file = next(spec for spec in default_catalog() if spec.id == "write_file")
     [tool] = await create_server(settings, (write_file,)).list_tools()
     assert set(tool.input_schema["properties"]) == {"args", "content"}
+
+
+@pytest.mark.anyio
+async def test_write_file_requires_content(settings):
+    from tools_server.catalog import default_catalog
+
+    write_file = next(spec for spec in default_catalog() if spec.id == "write_file")
+    [tool] = await create_server(settings, (write_file,)).list_tools()
+    assert "content" in tool.input_schema.get("required", [])

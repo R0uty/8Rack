@@ -55,11 +55,11 @@ const QUERY_FINDINGS_TOOL = "query_findings";
 const LOOKUP_CVES_TOOL = "lookup_cves";
 
 /**
- * A real ExecTool (tee), not a pseudo-tool - still goes through the normal requestExecution/
- * confirm flow, human approval and all. Called out separately because its argument *shape* needs
- * translation: the plain-text {"tool", "arguments"} convention every tool speaks has no `stdin`
- * field, but tee's actual content comes from stdin, not argv - `write_file`'s own `usageHint`
- * (tools/exec/builtins.ts) tells the model to reply with `arguments: [path, content]`, and
+ * A real tool on the tool server (tee), not a pseudo-tool - still goes through the normal
+ * requestExecution/confirm flow, approval and all. Called out separately because its argument *shape*
+ * needs translation: the plain-text {"tool", "arguments"} convention every tool speaks has no `stdin`
+ * field, but tee's actual content comes from stdin, not argv - the tools preamble
+ * (buildToolsPreamble) tells the model to reply with `arguments: [path, content]`, and
  * splitWriteFileContent below is what turns that two-element convention into the real
  * ToolRequestBody shape (`arguments: [path], stdin: content`) right before requestExecution is
  * called. See toolManager.ts#requestExecution's resolvedCommand annotation for how the confirming
@@ -332,12 +332,18 @@ export async function buildToolsPreamble(
     // failed request pauses the whole task for a human.
     .filter((t) => t.enabled && t.installed !== false)
     .filter((t) => allowed === undefined || allowed.includes(t.id))
-    .map(
-      (t) =>
-        `- ${t.id}: ${t.description} Runs on a scanning host${t.requiresApproval ? " and needs human approval" : ""}; ` +
-        `its target must be in mission scope. arguments is the argv to pass, e.g. ` +
-        `{"tool": "${t.id}", "arguments": ["<arg1>", "<arg2>"]}.`,
-    );
+    .map((t) => {
+      const head = `- ${t.id}: ${t.description} Runs on a scanning host${t.requiresApproval ? " and needs human approval" : ""}; `;
+      // write_file's content goes on stdin, which this convention has no field for: splitWriteFileContent
+      // takes it from the second argument, so the model has to be told that shape.
+      if (t.toolName === WRITE_FILE_TOOL_ID) {
+        return `${head}arguments is the path and then the whole content, e.g. {"tool": "${t.id}", "arguments": ["<path>", "<content>"]}.`;
+      }
+      return (
+        `${head}its target must be in mission scope. arguments is the argv to pass, e.g. ` +
+        `{"tool": "${t.id}", "arguments": ["<arg1>", "<arg2>"]}.`
+      );
+    });
   // A tool server runs in its own workspace folder and refuses any path outside it. Agents told about a
   // missing file used to guess absolute paths (/workspace/wordlists/...), so say it once for all of them.
   // 8Rack doesn't know the folder's absolute path, and doesn't need to: relative paths resolve in it.

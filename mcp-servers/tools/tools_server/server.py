@@ -29,8 +29,9 @@ def _make_handler(spec: CommandSpec, settings: Settings) -> Callable[..., Awaita
 
     else:
         # One extra string parameter, piped to stdin. The SDK builds the tool's input schema from the
-        # signature, so it's named `content` here; validate_catalog only allows that name for now.
-        async def handler(args: list[str] | None = None, content: str = "") -> CommandResult:
+        # signature, so it's always named `content` here, whatever stdin_param says. Required: a write
+        # with no content would truncate the file to nothing.
+        async def handler(content: str, args: list[str] | None = None) -> CommandResult:
             return await run_command(spec, args or [], settings, stdin=content.encode("utf-8"))
 
     handler.__name__ = spec.id

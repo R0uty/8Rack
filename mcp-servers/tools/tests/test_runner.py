@@ -77,3 +77,19 @@ async def test_write_file_refuses_a_path_outside(settings):
     write_file = next(spec for spec in default_catalog() if spec.id == "write_file")
     with pytest.raises(ToolError, match="resolves outside the workspace root"):
         await run_command(write_file, ["../x"], settings, stdin=b"hi")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "arg",
+    ["-o../x", "--output=../x", "-T/etc/passwd", "@/etc/passwd", "-d@/proc/self/environ", "f=@/etc/passwd", "--data-binary=@/etc/x"],
+)
+async def test_an_attached_or_at_path_outside_the_workspace_is_refused(settings, arg):
+    with pytest.raises(ToolError, match="resolves outside the workspace root"):
+        await run_command(ECHO, [arg], settings)
+
+
+@pytest.mark.anyio
+async def test_urls_and_dns_servers_are_not_paths(settings):
+    result = await run_command(ECHO, ["-uhttps://example.com/a", "@8.8.8.8", "https://example.com/?a=@/x", "-silent"], settings)
+    assert result["success"] is True

@@ -143,12 +143,21 @@ the catalog):
 - whatweb: `--custom-plugin`;
 - wpscan: password attacks;
 - dalfox: `server` mode;
-- curl and http_request: `-K`/`--config`, and changing `--proto`/`--proto-redir`. Both always run with
-  `--proto =http,https --proto-redir =http,https`, so a `file://` URL can't read this host's disk;
+- curl and http_request: `-K`/`--config` (attached or bundled too: `-Kfile`, `-sK`), and changing
+  `--proto`/`--proto-redir`. Both always run with `--proto =http,https --proto-redir =http,https`, so a
+  `file://` URL can't read this host's disk;
+- http_request: also every option that sets a method, sends a body, uploads or writes a file (`-X`,
+  `-d`/`--data*`, `--json`, `-F`, `-T`, `-o`, `-O`...). 8Rack runs it without approval by default, so
+  it only reads; curl takes those options and asks first;
 - search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls` options
   that write files.
 
-**write_file** takes a second parameter, `content`, piped to `tee`'s stdin; its folder must already exist.
+Path-shaped arguments must resolve inside the workspace, including the value of `--opt=value`, a value
+attached to a short option (`-o../x`) and a file named after curl's `@` (`@file`, `-d@file`,
+`name=@file`).
+
+**write_file** takes a second, required parameter, `content`, piped to `tee`'s stdin; its folder must
+already exist.
 
 **Wordlists** have to be inside `TOOLS_WORKSPACE_ROOT`, for example `wordlists/common.txt`. A
 symlink out of it is refused like any other path outside, so copy the lists in rather than linking

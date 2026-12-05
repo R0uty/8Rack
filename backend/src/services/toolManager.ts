@@ -326,6 +326,10 @@ export async function requestExecution(body: ToolRequestBody): Promise<Execution
   // The content itself never lands in the (listable, persisted) record - only its byte count, so a
   // confirming human can still sanity-check it.
   const stdin = STDIN_TOOL_NAMES.has(mcpTool.toolName) ? body.stdin : undefined;
+  // Missing content would replace the file with nothing - refuse it so the model can try again.
+  if (STDIN_TOOL_NAMES.has(mcpTool.toolName) && stdin === undefined) {
+    throw new InvalidToolArgumentsError(`${mcpTool.id} needs its content: arguments is ["<path>", "<content>"]`);
+  }
   const resolvedCommand =
     [`[mcp:${mcpTool.serverId}]`, mcpTool.toolName, ...body.arguments].join(" ") +
     (stdin !== undefined ? ` (stdin: ${Buffer.byteLength(stdin, "utf-8")} bytes)` : "");
