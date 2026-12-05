@@ -2,13 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { env } from "./config/env.js";
 import { createApp } from "./app.js";
 import { loadAgents } from "./services/agentManager.js";
-import {
-  abortAllExecutions,
-  listExecToolsWithStatus,
-  loadExecutionsFromDisk,
-  loadToolOverridesFromDisk,
-  registerExecTool,
-} from "./services/toolManager.js";
+import { abortAllExecutions, loadExecutionsFromDisk } from "./services/toolManager.js";
 import { loadTasksFromDisk } from "./services/orchestrator.js";
 import { loadFindingsFromDisk } from "./services/findingsManager.js";
 import { loadAssetsFromDisk } from "./services/assetManager.js";
@@ -24,11 +18,9 @@ import {
   loadMcpToolOverridesFromDisk,
   refreshServers as refreshMcpServers,
 } from "./services/mcpClient.js";
-import { builtinExecTools } from "./tools/exec/builtins.js";
 import { registerScanProfile } from "./extensions/scannerRegistry.js";
 import { builtinScanProfiles } from "./scanners/builtins.js";
 
-for (const tool of builtinExecTools) registerExecTool(tool);
 for (const profile of builtinScanProfiles) registerScanProfile(profile);
 
 const app = createApp();
@@ -56,14 +48,8 @@ const server = app.listen(env.port, env.host, async (listenError?: Error) => {
     const online = agents.filter((a) => a.status === "online").length;
     console.log(`Loaded ${agents.length} agent(s): ${online} online, ${agents.length - online} offline`);
 
+    // The built-in knowledge-base index (ragIndex.ts) reads this folder; tools run on a tool server.
     await mkdir(env.workspaceRoot, { recursive: true });
-    await loadToolOverridesFromDisk();
-    const tools = listExecToolsWithStatus();
-    const available = tools.filter((t) => t.availability === "available").length;
-    console.log(
-      `Loaded ${tools.length} tool(s): ${available} available, ${tools.length - available} unavailable ` +
-        `(workspace: ${env.workspaceRoot})`,
-    );
 
     const missions = await listMissions();
     await loadExecutionsFromDisk();
@@ -118,9 +104,9 @@ const server = app.listen(env.port, env.host, async (listenError?: Error) => {
   }
 });
 
-// Tools run in their own process groups (see toolExecutor.ts), so a signal to this process doesn't
-// reach them - without this, every restart (tsx watch included) leaves running scans behind as
-// orphans. Second signal, or a shutdown that hangs on an open stream, exits regardless.
+// Tool-server calls in flight are aborted on shutdown, so the tool server kills their runs instead of
+// leaving scans going that nothing will record. Second signal, or a shutdown that hangs on an open
+// stream, exits regardless.
 let shuttingDown = false;
 function shutdown(signal: NodeJS.Signals) {
   if (shuttingDown) process.exit(1);

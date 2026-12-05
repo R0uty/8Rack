@@ -1,4 +1,4 @@
-import type { ExecutionRecord } from "./execTool";
+import type { ExecutionRecord } from "./execution";
 import type { WorkOrder } from "./workOrder";
 
 /** Mirrors backend/src/services/missionAttention.ts. */

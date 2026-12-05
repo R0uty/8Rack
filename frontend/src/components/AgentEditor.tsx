@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import type { Agent, AgentWithStatus } from "../types/agent";
-import type { ExecToolCategory, ExecToolWithStatus } from "../types/execTool";
+import type { McpToolInfo } from "../types/mcp";
 import type { OllamaModel } from "../types/ollama";
 import { AgentToolAccess } from "./AgentToolAccess";
 import { Button, Collapsible, Sheet, Notice } from "./ui";
@@ -12,7 +12,8 @@ interface AgentEditorProps {
   /** null means "create a new agent" - every other value is the agent being edited. */
   agent: AgentWithStatus | null;
   models: OllamaModel[];
-  execTools: ExecToolWithStatus[];
+  /** The enabled tools on the tool servers. */
+  execTools: McpToolInfo[];
   onSave: (id: string | null, agent: Agent) => Promise<unknown>;
   onDelete: (id: string) => Promise<unknown>;
   onClose: () => void;
@@ -70,16 +71,6 @@ function formFromAgent(agent: AgentWithStatus): FormState {
   };
 }
 
-const CATEGORY_LABEL: Record<ExecToolCategory, string> = {
-  recon: "Recon",
-  network: "Network",
-  web: "Web",
-  fuzzing: "Fuzzing",
-  analysis: "Analysis",
-  os: "OS",
-  reporting: "Reporting",
-};
-
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="mb-4 block">
@@ -117,8 +108,9 @@ export function AgentEditor({ open, agent, models, execTools, onSave, onDelete, 
     }));
   };
 
-  const toolsByCategory = execTools.reduce<Partial<Record<ExecToolCategory, ExecToolWithStatus[]>>>((acc, tool) => {
-    (acc[tool.category] ??= []).push(tool);
+  /** Grouped by tool server - the part of the id before the dot. */
+  const toolsByServer = execTools.reduce<Record<string, McpToolInfo[]>>((acc, tool) => {
+    (acc[tool.id.slice(0, tool.id.indexOf("."))] ??= []).push(tool);
     return acc;
   }, {});
 
@@ -317,19 +309,18 @@ export function AgentEditor({ open, agent, models, execTools, onSave, onDelete, 
 
         {form.execToolsMode === "custom" && (
           <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface-2 p-2.5">
-            {(Object.keys(toolsByCategory) as ExecToolCategory[]).map((category) => (
+            {Object.entries(toolsByServer).map(([server, tools]) => (
               <Collapsible
-                key={category}
+                key={server}
                 defaultOpen
                 trigger={
                   <span className="text-xs font-medium text-muted">
-                    {CATEGORY_LABEL[category]} ({toolsByCategory[category]!.filter((t) => form.execTools.includes(t.id)).length}/
-                    {toolsByCategory[category]!.length})
+                    Tool server "{server}" ({tools.filter((t) => form.execTools.includes(t.id)).length}/{tools.length})
                   </span>
                 }
               >
                 <div className="flex flex-col gap-1 pl-1">
-                  {toolsByCategory[category]!.map((tool) => (
+                  {tools.map((tool) => (
                     <label key={tool.id} className="flex items-center gap-2 py-0.5 text-sm text-text">
                       <input
                         type="checkbox"
@@ -345,7 +336,9 @@ export function AgentEditor({ open, agent, models, execTools, onSave, onDelete, 
                 </div>
               </Collapsible>
             ))}
-            {execTools.length === 0 && <p className="py-1 text-xs text-muted">No exec tools registered.</p>}
+            {execTools.length === 0 && (
+              <p className="py-1 text-xs text-muted">No tools enabled on a tool server - enable them in Tools → MCP servers.</p>
+            )}
           </div>
         )}
 

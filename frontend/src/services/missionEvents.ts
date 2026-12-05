@@ -4,23 +4,22 @@ import type { MissionRunState, MissionStreamEvent } from "../types/missionRun";
  * The browser side of GET /api/missions/:id/events. App.tsx opens one stream for the selected
  * mission (useMissionEventStream) and feeds every line through `dispatchMissionEvent`; hooks listen
  * here instead of each opening its own connection. Also keeps what a view mounted later still needs:
- * the last run state, the current work order's model output, and live tool output.
+ * the last run state and the current work order's model output. Tool runs don't stream: a tool-server
+ * call returns its output when it finishes.
  */
 export interface MissionLiveState {
   run: MissionRunState | null;
   /** Model output of the order named by `outputWorkOrderId`, tail only. */
   output: string;
   outputWorkOrderId?: string;
-  /** Live stdout+stderr per running execution, tail only. */
-  executionOutput: Record<string, string>;
 }
 
 type Listener = (missionId: string, event: MissionStreamEvent) => void;
 
-/** Enough to read what an agent or a tool is doing now, without growing without bound. */
+/** Enough to read what an agent is doing now, without growing without bound. */
 export const LIVE_OUTPUT_LIMIT = 20_000;
 
-const EMPTY: MissionLiveState = { run: null, output: "", executionOutput: {} };
+const EMPTY: MissionLiveState = { run: null, output: "" };
 
 const listeners = new Set<Listener>();
 const live = new Map<string, MissionLiveState>();
@@ -48,14 +47,6 @@ export function dispatchMissionEvent(missionId: string, event: MissionStreamEven
         ? { ...prev, output: tail(prev.output + event.content) }
         : { ...prev, output: tail(event.content), outputWorkOrderId: event.workOrderId },
     );
-  } else if (event.type === "execution_output") {
-    updateLive(missionId, (prev) => ({
-      ...prev,
-      executionOutput: {
-        ...prev.executionOutput,
-        [event.executionId]: tail((prev.executionOutput[event.executionId] ?? "") + event.data),
-      },
-    }));
   }
   for (const l of [...listeners]) l(missionId, event);
 }

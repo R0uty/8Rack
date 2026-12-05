@@ -1,38 +1,29 @@
-import { symlinkSync, unlinkSync } from "node:fs";
-import path from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "../config/env.js";
 import {
   abortAllExecutions,
   cancelExecution,
   confirmExecution,
-  getExecTool,
   getExecution,
-  listExecToolsWithStatus,
   listExecutions,
   loadExecutionsFromDisk,
-  loadToolOverridesFromDisk,
-  registerExecTool,
   rejectExecution,
   requestExecution,
-  setToolEnabled,
 } from "./toolManager.js";
 import { getMission, onMissionDeleted } from "./missionManager.js";
-import { callMcpTool, getMcpTool } from "./mcpClient.js";
+import { callMcpTool, getMcpTool, listMcpTools } from "./mcpClient.js";
 import type { McpTool } from "./mcpClient.js";
 import { listActivity } from "./activityLog.js";
 import { listMissionIds, readMissionJson, readMissionRecord, writeMissionJson, writeMissionRecord } from "./missionStore.js";
 import {
   ExecToolDisabledError,
   ExecToolNotFoundError,
-  ExecutableUnavailableError,
   ExecutionNotFoundError,
   InvalidToolArgumentsError,
   OutOfScopeError,
   PrivilegedCommandError,
   TooManyConcurrentExecutionsError,
 } from "./errors.js";
-import type { ExecTool } from "../types/execTool.js";
 import type { Mission } from "../types/mission.js";
 
 vi.mock("./missionStore.js", () => ({
@@ -62,40 +53,41 @@ function purgeMission(missionId: string) {
   for (const handler of registeredPurgeHandlers) handler(missionId);
 }
 
-vi.mock("./mcpClient.js", () => ({ getMcpTool: vi.fn(() => undefined), callMcpTool: vi.fn() }));
+vi.mock("./mcpClient.js", () => ({ getMcpTool: vi.fn(), listMcpTools: vi.fn(), callMcpTool: vi.fn() }));
 
-const fsState = { files: new Map<string, string>() };
-vi.mock("node:fs/promises", () => ({
-  mkdir: vi.fn(async () => undefined),
-  readFile: vi.fn(async (path: string) => {
-    const content = fsState.files.get(path);
-    if (content === undefined) throw new Error(`ENOENT: no such file: ${path}`);
-    return content;
-  }),
-  writeFile: vi.fn(async (path: string, content: string) => {
-    fsState.files.set(path, content);
-  }),
-}));
-
-const baseTool: ExecTool = {
-  id: "test-tool",
-  name: "Test Tool",
-  description: "Runs a Node script for testing.",
-  category: "os",
-  executable: process.execPath,
-  defaultArguments: ["-e"],
-  timeout: 5000,
+/** The tool server these tests run against. Its "test" tool answers like the Node scripts the old
+ * local tests ran: `process.stdout.write('x')` prints x, `setTimeout(...)` runs until cancelled. */
+const serverTool = (toolName: string, overrides: Partial<McpTool> = {}): McpTool => ({
+  id: `tools.${toolName}`,
+  serverId: "tools",
+  toolName,
+  description: "",
   enabled: true,
-  requiresConfirmation: true,
-  parser: "text",
-  icon: "🧪",
-};
+  requiresApproval: true,
+  installed: true,
+  ...overrides,
+});
+const serverTools = [
+  serverTool("test"),
+  serverTool("disabled", { enabled: false }),
+  serverTool("write_file"),
+  serverTool("read_file"),
+  serverTool("nmap"),
+];
+const ok = (stdout: string) => ({ success: true, stdout, stderr: "", exitCode: 0, timedOut: false, truncated: false });
 
-beforeAll(() => {
-  registerExecTool(baseTool);
-  registerExecTool({ ...baseTool, id: "disabled-tool", enabled: false });
-  registerExecTool({ ...baseTool, id: "restricted-tool", allowedArguments: ["^--safe$"] });
-  registerExecTool({ ...baseTool, id: "unresolvable-tool", executable: "/definitely/not/a/real/executable-xyz" });
+beforeEach(() => {
+  mockGetMcpTool.mockImplementation((id) => serverTools.find((t) => t.id === id));
+  vi.mocked(listMcpTools).mockReturnValue(serverTools);
+  mockCallMcpTool.mockClear();
+  mockCallMcpTool.mockImplementation(async (_server, _name, args, signal, content) => {
+    if (args.some((a) => a.includes("setTimeout"))) {
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    }
+    if (content !== undefined) return ok(content);
+    const printed = args.map((a) => /process\.stdout\.write\('([^']*)'\)/.exec(a)?.[1]).find((x) => x !== undefined);
+    return ok(printed ?? "");
+  });
 });
 
 describe("requestExecution validation", () => {
@@ -105,95 +97,42 @@ describe("requestExecution validation", () => {
     );
   });
 
+  it("refuses a tool that isn't on a tool server, naming the id it likely meant", async () => {
+    const request = requestExecution({ tool: "nmap", arguments: ["127.0.0.2"], missionId: "p" });
+    await expect(request).rejects.toThrow(ExecToolNotFoundError);
+    await expect(request).rejects.toThrow(/tools\.nmap/);
+  });
+
   it("rejects a disabled tool", async () => {
-    await expect(requestExecution({ tool: "disabled-tool", arguments: [], missionId: "p" })).rejects.toThrow(
+    await expect(requestExecution({ tool: "tools.disabled", arguments: [], missionId: "p" })).rejects.toThrow(
       ExecToolDisabledError,
     );
   });
 
   it("rejects malformed arguments", async () => {
     await expect(
-      requestExecution({ tool: "test-tool", arguments: [123 as unknown as string], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: [123 as unknown as string], missionId: "p" }),
     ).rejects.toThrow(InvalidToolArgumentsError);
-  });
-
-  it("rejects a path argument that escapes the workspace root", async () => {
-    await expect(
-      requestExecution({ tool: "test-tool", arguments: ["../../etc/passwd"], missionId: "p" }),
-    ).rejects.toThrow(InvalidToolArgumentsError);
-  });
-
-  it("rejects a bare \"..\" argument (no leading path.resolve base to escape into otherwise)", async () => {
-    await expect(requestExecution({ tool: "test-tool", arguments: [".."], missionId: "p" })).rejects.toThrow(
-      InvalidToolArgumentsError,
-    );
-  });
-
-  it("rejects a \"~\"-prefixed argument outright rather than resolving it as a literal path", async () => {
-    await expect(
-      requestExecution({ tool: "test-tool", arguments: ["~/.ssh/id_rsa"], missionId: "p" }),
-    ).rejects.toThrow(InvalidToolArgumentsError);
-  });
-
-  describe("symlink escape", () => {
-    const linkPath = path.join(env.workspaceRoot, "toolManager-test-escape-link");
-
-    afterEach(() => {
-      try {
-        unlinkSync(linkPath);
-      } catch {
-        // already removed / never created
-      }
-    });
-
-    it("rejects a path through a symlink planted inside the workspace that points outside it", async () => {
-      symlinkSync(path.dirname(env.workspaceRoot), linkPath);
-
-      await expect(
-        requestExecution({
-          tool: "test-tool",
-          arguments: [path.join(linkPath, "some-file")],
-          missionId: "p",
-        }),
-      ).rejects.toThrow(InvalidToolArgumentsError);
-    });
-  });
-
-  it("rejects an argument that doesn't match allowedArguments", async () => {
-    await expect(
-      requestExecution({ tool: "restricted-tool", arguments: ["--unsafe"], missionId: "p" }),
-    ).rejects.toThrow(InvalidToolArgumentsError);
-  });
-
-  it("allows an argument that matches allowedArguments", async () => {
-    const record = await requestExecution({ tool: "restricted-tool", arguments: ["--safe"], missionId: "p" });
-    expect(record.status).toBe("pending_confirmation");
-  });
-
-  it("rejects a tool whose executable can't be resolved", async () => {
-    await expect(
-      requestExecution({ tool: "unresolvable-tool", arguments: [], missionId: "p" }),
-    ).rejects.toThrow(ExecutableUnavailableError);
   });
 
   it("rejects a command that invokes sudo, since tools run non-interactively with no TTY", async () => {
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["-c", "sudo pacman -S katana"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["-c", "sudo pacman -S katana"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
   });
 
   it("rejects a command that invokes su/doas/pkexec", async () => {
-    await expect(requestExecution({ tool: "test-tool", arguments: ["su", "-c", "whoami"], missionId: "p" })).rejects.toThrow(
+    await expect(requestExecution({ tool: "tools.test", arguments: ["su", "-c", "whoami"], missionId: "p" })).rejects.toThrow(
       PrivilegedCommandError,
     );
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["doas pacman -S katana"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["doas pacman -S katana"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
   });
 
   it("does not false-positive on words that merely contain 'su'", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["supervisorctl status"],
       missionId: "p",
     });
@@ -202,22 +141,22 @@ describe("requestExecution validation", () => {
 
   it("rejects case-variant spellings of the escalation verbs (Sudo/SUDO/PkExec)", async () => {
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["Sudo", "pacman", "-S", "katana"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["Sudo", "pacman", "-S", "katana"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["bash", "-c", "SUDO whoami"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["bash", "-c", "SUDO whoami"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["PkExec", "-h"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["PkExec", "-h"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
   });
 
   it("rejects an env-wrapped escalation, but allows a plain env VAR=x command", async () => {
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["env", "PATH=/tmp/evil", "sudo", "whoami"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["env", "PATH=/tmp/evil", "sudo", "whoami"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["env", "LANG=C", "nmap", "-h"],
       missionId: "p",
     });
@@ -226,37 +165,37 @@ describe("requestExecution validation", () => {
 
   it("doesn't refuse a URL whose path happens to contain an escalation verb", async () => {
     for (const url of ["https://example.com/su/", "https://example.com/admin/sudo", "http://su.example.com/"]) {
-      const record = await requestExecution({ tool: "test-tool", arguments: ["-s", url], missionId: "p" });
+      const record = await requestExecution({ tool: "tools.test", arguments: ["-s", url], missionId: "p" });
       expect(record.status).toBe("pending_confirmation");
     }
   });
 
   it("still rejects an escalation verb given by path or inside a subshell", async () => {
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["-c", "bin/sudo whoami"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["-c", "bin/sudo whoami"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["-c", "echo $(sudo id)"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["-c", "echo $(sudo id)"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["-c", "true&&su -"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["-c", "true&&su -"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
   });
 
   it("rejects setsid, since its child would escape process-group cancellation (A4)", async () => {
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["setsid", "sudo", "whoami"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["setsid", "sudo", "whoami"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["setsid", "nc", "-lvp", "4444"], missionId: "p" }),
+      requestExecution({ tool: "tools.test", arguments: ["setsid", "nc", "-lvp", "4444"], missionId: "p" }),
     ).rejects.toThrow(PrivilegedCommandError);
   });
 });
 
-describe("resolvedCommand stdin visibility", () => {
+describe("resolvedCommand stdin visibility (write_file)", () => {
   it("appends a byte-count annotation when stdin is supplied, without leaking the content itself", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.write_file",
       arguments: ["notes.txt"],
       missionId: "p",
       stdin: "hello world",
@@ -267,7 +206,7 @@ describe("resolvedCommand stdin visibility", () => {
 
   it("uses the real UTF-8 byte length, not the JS string length", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.write_file",
       arguments: ["notes.txt"],
       missionId: "p",
       stdin: "héllo", // 5 JS chars, 6 UTF-8 bytes (é is 2 bytes)
@@ -275,8 +214,14 @@ describe("resolvedCommand stdin visibility", () => {
     expect(record.resolvedCommand).toMatch(/\(stdin: 6 bytes\)$/);
   });
 
-  it("adds no annotation at all when no stdin is supplied", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: ["notes.txt"], missionId: "p" });
+  it("refuses a write_file with no content, which would empty the file", async () => {
+    await expect(requestExecution({ tool: "tools.write_file", arguments: ["notes.txt"], missionId: "p" })).rejects.toThrow(
+      /needs its content/,
+    );
+  });
+
+  it("adds no annotation for a tool that takes no stdin", async () => {
+    const record = await requestExecution({ tool: "tools.read_file", arguments: ["notes.txt"], missionId: "p", stdin: "x" });
     expect(record.resolvedCommand).not.toContain("stdin");
   });
 });
@@ -284,48 +229,46 @@ describe("resolvedCommand stdin visibility", () => {
 describe("confirm / reject / cancel lifecycle", () => {
   it("parks a confirmation-required request as pending_confirmation without running it", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["process.stdout.write('hi')"],
       missionId: "proj-park",
     });
 
     expect(record.status).toBe("pending_confirmation");
     expect(record.result).toBeUndefined();
-    expect(record.cwd).toBe(env.workspaceRoot);
+    expect(record.cwd).toBe("scanning host (tools)");
   });
 
   it("carries an agent-driven request's agentId onto the resulting record, undefined for a manual one", async () => {
     const agentDriven = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: [],
       missionId: "proj-agent",
       agentId: "recon-agent",
     });
     expect(agentDriven.agentId).toBe("recon-agent");
 
-    const manual = await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-agent" });
+    const manual = await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-agent" });
     expect(manual.agentId).toBeUndefined();
   });
 
-  it("actually runs the tool on confirmExecution and captures real output", async () => {
+  it("runs the tool on the server on confirmExecution and records its output", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["process.stdout.write('confirmed-output')"],
       missionId: "proj-confirm",
     });
 
-    const onOutput = vi.fn();
-    const finished = await confirmExecution(record.id, onOutput);
+    const finished = await confirmExecution(record.id);
 
     expect(finished.status).toBe("completed");
     expect(finished.result?.stdout).toBe("confirmed-output");
     expect(finished.result?.success).toBe(true);
-    expect(onOutput).toHaveBeenCalledWith({ stream: "stdout", data: "confirmed-output" });
   });
 
   it("throws confirming an execution that isn't pending anymore", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["process.stdout.write('x')"],
       missionId: "proj-double-confirm",
     });
@@ -341,7 +284,7 @@ describe("confirm / reject / cancel lifecycle", () => {
   });
 
   it("rejects a pending execution and refuses a second reject", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-reject" });
+    const record = await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-reject" });
 
     const rejected = rejectExecution(record.id);
     expect(rejected.status).toBe("rejected");
@@ -349,13 +292,13 @@ describe("confirm / reject / cancel lifecycle", () => {
   });
 
   it("refuses to cancel an execution that isn't currently running", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-cancel-idle" });
+    const record = await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-cancel-idle" });
     expect(() => cancelExecution(record.id)).toThrow(InvalidToolArgumentsError);
   });
 
   it("cancels a running execution", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["setTimeout(() => {}, 5000)"],
       missionId: "proj-cancel-running",
     });
@@ -375,7 +318,7 @@ describe("global execution concurrency cap", () => {
     const records = await Promise.all(
       Array.from({ length: env.maxConcurrentExecutions }, () =>
         requestExecution({
-          tool: "test-tool",
+          tool: "tools.test",
           arguments: ["setTimeout(() => {}, 5000)"],
           missionId: "proj-concurrency-cap",
         }),
@@ -385,7 +328,7 @@ describe("global execution concurrency cap", () => {
     await new Promise((resolve) => setTimeout(resolve, 100)); // let every slot actually spawn
 
     const overCap = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["process.stdout.write('finally-ran')"],
       missionId: "proj-concurrency-cap",
     });
@@ -404,7 +347,7 @@ describe("global execution concurrency cap", () => {
 
 describe("mission deletion purges executions (ghost-record regression coverage)", () => {
   it("removes a deleted mission's executions from listExecutions", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-purge-a" });
+    const record = await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-purge-a" });
     expect(listExecutions("proj-purge-a")).toContainEqual(expect.objectContaining({ id: record.id }));
 
     purgeMission("proj-purge-a");
@@ -414,8 +357,8 @@ describe("mission deletion purges executions (ghost-record regression coverage)"
   });
 
   it("does not touch another mission's executions", async () => {
-    const untouched = await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-purge-untouched" });
-    await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-purge-b" });
+    const untouched = await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-purge-untouched" });
+    await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-purge-b" });
 
     purgeMission("proj-purge-b");
 
@@ -425,7 +368,7 @@ describe("mission deletion purges executions (ghost-record regression coverage)"
 
   it("aborts a still-running execution for the deleted mission instead of leaving it running", async () => {
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["setTimeout(() => {}, 5000)"],
       missionId: "proj-purge-running",
     });
@@ -443,7 +386,7 @@ describe("mission deletion purges executions (ghost-record regression coverage)"
 
   it("frees the concurrency slot a purged running execution held", async () => {
     const running = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["setTimeout(() => {}, 5000)"],
       missionId: "proj-purge-slot",
     });
@@ -456,7 +399,7 @@ describe("mission deletion purges executions (ghost-record regression coverage)"
     // With the purged execution's controller cleaned up, a fresh batch up to the cap must not
     // immediately hit TooManyConcurrentExecutionsError because of a leaked slot.
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["process.stdout.write('ok')"],
       missionId: "proj-purge-slot-2",
     });
@@ -467,9 +410,9 @@ describe("mission deletion purges executions (ghost-record regression coverage)"
 
 describe("listExecutions", () => {
   it("only returns executions for the requested mission", async () => {
-    await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-a" });
-    await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-a" });
-    await requestExecution({ tool: "test-tool", arguments: [], missionId: "proj-b" });
+    await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-a" });
+    await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-a" });
+    await requestExecution({ tool: "tools.test", arguments: [], missionId: "proj-b" });
 
     expect(listExecutions("proj-a")).toHaveLength(2);
     expect(listExecutions("proj-b")).toHaveLength(1);
@@ -485,7 +428,7 @@ describe("mission scope enforcement", () => {
   it("allows a request when the mission has no scope configured", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission());
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["evil.com"],
       missionId: "proj-scope",
     });
@@ -496,7 +439,7 @@ describe("mission scope enforcement", () => {
   it("allows a request whose extracted target is in scope", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ scope: ["example.com"] }));
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["curl", "https://example.com"],
       missionId: "proj-scope",
     });
@@ -507,7 +450,7 @@ describe("mission scope enforcement", () => {
   it("blocks a request whose extracted target is outside scope", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ scope: ["example.com"] }));
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["curl", "https://evil.com"], missionId: "proj-scope" }),
+      requestExecution({ tool: "tools.test", arguments: ["curl", "https://evil.com"], missionId: "proj-scope" }),
     ).rejects.toThrow(OutOfScopeError);
 
     const events = listActivity("proj-scope");
@@ -517,14 +460,14 @@ describe("mission scope enforcement", () => {
   it("blocks a request whose target is explicitly out of scope even without a scope allowlist", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ outOfScope: ["evil.com"] }));
     await expect(
-      requestExecution({ tool: "test-tool", arguments: ["evil.com"], missionId: "proj-scope" }),
+      requestExecution({ tool: "tools.test", arguments: ["evil.com"], missionId: "proj-scope" }),
     ).rejects.toThrow(OutOfScopeError);
   });
 
   it("attaches a scopeWarning (but still parks it) when no target can be found and only outOfScope is configured", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ outOfScope: ["evil.com"] }));
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["process.stdout.write('x')"],
       missionId: "proj-scope",
     });
@@ -536,7 +479,7 @@ describe("mission scope enforcement", () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ scope: ["example.com"] }));
     await expect(
       requestExecution({
-        tool: "test-tool",
+        tool: "tools.test",
         arguments: ["process.stdout.write('x')"],
         missionId: "proj-scope",
       }),
@@ -545,14 +488,14 @@ describe("mission scope enforcement", () => {
 
   it("does not fail the request when the mission lookup itself throws, but attaches a warning", async () => {
     mockGetMission.mockRejectedValueOnce(new Error("disk error"));
-    const record = await requestExecution({ tool: "test-tool", arguments: ["evil.com"], missionId: "proj-scope" });
+    const record = await requestExecution({ tool: "tools.test", arguments: ["evil.com"], missionId: "proj-scope" });
     expect(record.status).toBe("pending_confirmation");
     expect(record.scopeWarning).toMatch(/could not be checked/i);
   });
 
   it("attaches a warning instead of silently skipping the check when the mission doesn't exist", async () => {
     mockGetMission.mockResolvedValueOnce(undefined);
-    const record = await requestExecution({ tool: "test-tool", arguments: ["evil.com"], missionId: "proj-scope" });
+    const record = await requestExecution({ tool: "tools.test", arguments: ["evil.com"], missionId: "proj-scope" });
     expect(record.status).toBe("pending_confirmation");
     expect(record.scopeWarning).toMatch(/could not be checked/i);
   });
@@ -560,7 +503,7 @@ describe("mission scope enforcement", () => {
   it("re-checks scope at confirm time and blocks if it's now out of scope", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ scope: ["example.com"] }));
     const record = await requestExecution({
-      tool: "test-tool",
+      tool: "tools.test",
       arguments: ["curl", "https://example.com"],
       missionId: "proj-scope",
     });
@@ -572,91 +515,9 @@ describe("mission scope enforcement", () => {
   });
 });
 
-describe("getExecTool", () => {
-  it("returns a registered tool by id, undefined otherwise", () => {
-    expect(getExecTool("test-tool")?.name).toBe("Test Tool");
-    expect(getExecTool("nope")).toBeUndefined();
-  });
-});
-
-describe("listExecToolsWithStatus caching", () => {
-  it("returns the cached list on a second call within the TTL window (no re-probe)", () => {
-    const first = listExecToolsWithStatus();
-    expect(listExecToolsWithStatus()).toBe(first);
-  });
-
-  it("recomputes after a tool is registered, reflecting the new tool immediately", () => {
-    registerExecTool({ ...baseTool, id: "fresh-cached-tool" });
-    expect(listExecToolsWithStatus().some((t) => t.id === "fresh-cached-tool")).toBe(true);
-  });
-
-  it("recomputes after setToolEnabled, reflecting the toggle immediately instead of serving a stale value", async () => {
-    registerExecTool({ ...baseTool, id: "toggle-cached-tool" });
-    await setToolEnabled("toggle-cached-tool", false);
-    expect(listExecToolsWithStatus().find((t) => t.id === "toggle-cached-tool")?.enabled).toBe(false);
-    await setToolEnabled("toggle-cached-tool", true);
-    expect(listExecToolsWithStatus().find((t) => t.id === "toggle-cached-tool")?.enabled).toBe(true);
-  });
-
-  it("loadToolOverridesFromDisk invalidates the cache too", async () => {
-    registerExecTool({ ...baseTool, id: "override-cached-tool" });
-    await setToolEnabled("override-cached-tool", false);
-    registerExecTool({ ...baseTool, id: "override-cached-tool" }); // fresh builtin, enabled=true again
-
-    await loadToolOverridesFromDisk();
-    expect(listExecToolsWithStatus().find((t) => t.id === "override-cached-tool")?.enabled).toBe(false);
-  });
-});
-
-describe("setToolEnabled / loadToolOverridesFromDisk", () => {
-  it("throws for an unknown tool id", async () => {
-    await expect(setToolEnabled("nope", false)).rejects.toThrow(ExecToolNotFoundError);
-  });
-
-  it("flips a tool's enabled flag and persists it", async () => {
-    registerExecTool({ ...baseTool, id: "toggle-tool" });
-
-    await setToolEnabled("toggle-tool", false);
-    expect(getExecTool("toggle-tool")?.enabled).toBe(false);
-    await expect(requestExecution({ tool: "toggle-tool", arguments: [], missionId: "p" })).rejects.toThrow(
-      ExecToolDisabledError,
-    );
-
-    await setToolEnabled("toggle-tool", true);
-    expect(getExecTool("toggle-tool")?.enabled).toBe(true);
-  });
-
-  it("re-applies a persisted override on top of a freshly registered tool", async () => {
-    registerExecTool({ ...baseTool, id: "restart-tool" });
-    await setToolEnabled("restart-tool", false);
-
-    // Simulate the tool being re-registered from its (still-enabled) builtin config on a restart,
-    // then the saved override file being re-applied on top of it.
-    registerExecTool({ ...baseTool, id: "restart-tool" });
-    expect(getExecTool("restart-tool")?.enabled).toBe(true);
-
-    await loadToolOverridesFromDisk();
-    expect(getExecTool("restart-tool")?.enabled).toBe(false);
-  });
-
-  it("loadToolOverridesFromDisk is a no-op when no overrides file exists yet", async () => {
-    fsState.files.clear();
-    await expect(loadToolOverridesFromDisk()).resolves.toBeUndefined();
-  });
-
-  it("loadToolOverridesFromDisk ignores malformed JSON instead of throwing", async () => {
-    registerExecTool({ ...baseTool, id: "malformed-guard-tool" });
-    await setToolEnabled("malformed-guard-tool", false);
-    for (const path of fsState.files.keys()) fsState.files.set(path, "{not json");
-
-    await expect(loadToolOverridesFromDisk()).resolves.toBeUndefined();
-    expect(getExecTool("malformed-guard-tool")?.enabled).toBe(false);
-  });
-});
-
 describe("confirmation races", () => {
   it("runs the tool once when confirm is sent twice", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: ["process.stdout.write('once')"], missionId: "proj-double" });
+    const record = await requestExecution({ tool: "tools.test", arguments: ["process.stdout.write('once')"], missionId: "proj-double" });
 
     const results = await Promise.allSettled([confirmExecution(record.id), confirmExecution(record.id)]);
 
@@ -665,7 +526,7 @@ describe("confirmation races", () => {
   });
 
   it("doesn't run a tool rejected while its confirm is still awaiting", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: ["process.stdout.write('ran')"], missionId: "proj-race" });
+    const record = await requestExecution({ tool: "tools.test", arguments: ["process.stdout.write('ran')"], missionId: "proj-race" });
 
     const confirming = confirmExecution(record.id).catch(() => undefined);
     rejectExecution(record.id);
@@ -680,15 +541,15 @@ describe("stdin across a concurrency-cap refusal", () => {
   it("still has its stdin when the refused confirm is retried", async () => {
     const blockers = await Promise.all(
       Array.from({ length: env.maxConcurrentExecutions }, () =>
-        requestExecution({ tool: "test-tool", arguments: ["setTimeout(() => {}, 5000)"], missionId: "proj-stdin-cap" }),
+        requestExecution({ tool: "tools.test", arguments: ["setTimeout(() => {}, 5000)"], missionId: "proj-stdin-cap" }),
       ),
     );
     const running = blockers.map((r) => confirmExecution(r.id));
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     const record = await requestExecution({
-      tool: "test-tool",
-      arguments: ["process.stdin.pipe(process.stdout)"],
+      tool: "tools.write_file",
+      arguments: ["notes.txt"],
       missionId: "proj-stdin-cap",
       stdin: "keep me",
     });
@@ -702,23 +563,14 @@ describe("stdin across a concurrency-cap refusal", () => {
   });
 });
 
-describe("local-only tools and scope", () => {
-  it("doesn't scope-check a filesystem tool's path as if it were a network target", async () => {
-    registerExecTool({ ...baseTool, id: "read_file" });
-    mockGetMission.mockResolvedValueOnce({ id: "proj-local", name: "m", notes: "", createdAt: 0, scope: ["example.com"] });
-    const record = await requestExecution({ tool: "read_file", arguments: ["notes.io"], missionId: "proj-local" });
-    expect(record.status).toBe("pending_confirmation");
-  });
-});
-
 describe("privileged command matching", () => {
   it("doesn't mistake a hostname containing a privileged verb for that verb", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: ["curl", "https://su.example.com"], missionId: "proj-su" });
+    const record = await requestExecution({ tool: "tools.test", arguments: ["curl", "https://su.example.com"], missionId: "proj-su" });
     expect(record.status).toBe("pending_confirmation");
   });
 
   it("still blocks the bare verb", async () => {
-    await expect(requestExecution({ tool: "test-tool", arguments: ["su", "root"], missionId: "proj-su" })).rejects.toThrow(
+    await expect(requestExecution({ tool: "tools.test", arguments: ["su", "root"], missionId: "proj-su" })).rejects.toThrow(
       PrivilegedCommandError,
     );
   });
@@ -726,7 +578,7 @@ describe("privileged command matching", () => {
 
 describe("abortAllExecutions", () => {
   it("stops every running tool", async () => {
-    const record = await requestExecution({ tool: "test-tool", arguments: ["setTimeout(() => {}, 5000)"], missionId: "proj-abort-all" });
+    const record = await requestExecution({ tool: "tools.test", arguments: ["setTimeout(() => {}, 5000)"], missionId: "proj-abort-all" });
     const running = confirmExecution(record.id);
     await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -822,11 +674,6 @@ describe("MCP tool executions", () => {
 
   const callOk = { success: true, stdout: "22/tcp open ssh", stderr: "", exitCode: 0, timedOut: false, truncated: false };
 
-  afterEach(() => {
-    mockGetMcpTool.mockReturnValue(undefined);
-    mockCallMcpTool.mockReset();
-  });
-
   it("parks an enabled MCP tool as pending confirmation with an mcp marker - nothing runs yet", async () => {
     mockGetMcpTool.mockReturnValue(mcpTool());
     mockGetMission.mockResolvedValueOnce({ id: "proj-mcp", name: "M", notes: "", createdAt: 0 });
@@ -855,9 +702,9 @@ describe("MCP tool executions", () => {
     const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], missionId: "proj-mcp" });
     const startedAs: string[] = [];
     const onStarted = vi.fn((r: { status: string }) => startedAs.push(r.status));
-    const done = await confirmExecution(pending.id, undefined, onStarted);
+    const done = await confirmExecution(pending.id, onStarted);
 
-    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal));
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined);
     // The confirm route answers on onStarted - an MCP run must fire it too, or the request hangs.
     expect(onStarted).toHaveBeenCalledOnce();
     expect(startedAs).toEqual(["running"]);
@@ -872,10 +719,56 @@ describe("MCP tool executions", () => {
     const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], missionId: "proj-mcp" });
     mockGetMission.mockResolvedValueOnce(undefined); // the mission can't be loaded at confirm time
 
-    await expect(confirmExecution(pending.id, undefined, undefined, { refuseScopeWarning: true })).rejects.toThrow(/scope/i);
+    await expect(confirmExecution(pending.id, undefined, { refuseScopeWarning: true })).rejects.toThrow(/scope/i);
 
     expect(mockCallMcpTool).not.toHaveBeenCalled();
     expect(getExecution(pending.id)?.status).toBe("pending_confirmation");
+  });
+
+  it("runs tools.write_file with its content and never stores it", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ id: "tools.write_file", toolName: "write_file" }));
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0, scope: ["example.com"] });
+    mockCallMcpTool.mockResolvedValue({ ...callOk, stdout: "" });
+
+    const pending = await requestExecution({ tool: "tools.write_file", arguments: ["notes/a.txt"], stdin: "secret notes", missionId: "proj-mcp" });
+
+    expect(pending.resolvedCommand).toBe("[mcp:tools] write_file notes/a.txt (stdin: 12 bytes)");
+    expect(JSON.stringify(pending)).not.toContain("secret notes");
+    const done = await confirmExecution(pending.id);
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "write_file", ["notes/a.txt"], expect.any(AbortSignal), "secret notes");
+    expect(done.status).toBe("completed");
+    expect(JSON.stringify(done)).not.toContain("secret notes");
+  });
+
+  it("passes no content to a tool that takes none", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool());
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0 });
+    mockCallMcpTool.mockResolvedValue(callOk);
+
+    const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], stdin: "ignored", missionId: "proj-mcp" });
+    await confirmExecution(pending.id);
+
+    expect(pending.resolvedCommand).toBe("[mcp:tools] nmap 127.0.0.2");
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined);
+  });
+
+  it("tools.read_file needs no target under a strict scope", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ id: "tools.read_file", toolName: "read_file" }));
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0, scope: ["example.com"] });
+
+    const pending = await requestExecution({ tool: "tools.read_file", arguments: ["notes.example.org.txt"], missionId: "proj-mcp" });
+
+    expect(pending.status).toBe("pending_confirmation");
+    expect(pending.scopeWarning).toBeUndefined();
+  });
+
+  it("refuses a file URL for http_request", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ id: "tools.http_request", toolName: "http_request" }));
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0, scope: ["example.com"] });
+
+    await expect(
+      requestExecution({ tool: "tools.http_request", arguments: ["file:///etc/passwd"], missionId: "proj-mcp" }),
+    ).rejects.toThrow(OutOfScopeError);
   });
 
   it("settles as failed when the server call throws", async () => {

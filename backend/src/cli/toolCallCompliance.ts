@@ -7,9 +7,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { loadAgents } from "../services/agentManager.js";
-import { loadToolOverridesFromDisk, registerExecTool } from "../services/toolManager.js";
 import { loadMcpToolOverridesFromDisk, refreshServers as refreshMcpServers } from "../services/mcpClient.js";
-import { builtinExecTools } from "../tools/exec/builtins.js";
 import { formatSummaries, runCompliance, SCENARIOS, summarize } from "../services/toolCallCompliance.js";
 
 function option(name: string): string | undefined {
@@ -33,10 +31,8 @@ async function main(): Promise<void> {
   const models = list("models") ?? [undefined];
   const verbose = process.argv.includes("--verbose");
 
-  for (const tool of builtinExecTools) registerExecTool(tool);
   await loadAgents();
-  await loadToolOverridesFromDisk();
-  // The same MCP tools a work order would be offered. A server that's down just isn't listed.
+  // The same tool-server tools a work order would be offered. A server that's down just isn't listed.
   await loadMcpToolOverridesFromDisk();
   await refreshMcpServers().catch((err: unknown) => console.warn(`MCP servers unavailable: ${err instanceof Error ? err.message : err}`));
 

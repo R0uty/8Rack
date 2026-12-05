@@ -7,7 +7,6 @@ import {
   AssetNotFoundError,
   CveLookupError,
   EmbeddingModelUnavailableError,
-  ExecutableUnavailableError,
   ExecToolDisabledError,
   ExecToolNotFoundError,
   ExecutionNotFoundError,
@@ -113,10 +112,6 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
   if (err instanceof ExecutionNotFoundError) {
     res.status(404).json({ error: err.message, code: "EXECUTION_NOT_FOUND" });
-    return;
-  }
-  if (err instanceof ExecutableUnavailableError) {
-    res.status(503).json({ error: err.message, code: "TOOL_UNAVAILABLE" });
     return;
   }
   if (err instanceof TaskNotFoundError) {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Copy, Download, Terminal } from "lucide-react";
-import type { ExecutionResult, ExecutionStatus } from "../types/execTool";
+import type { ExecutionResult, ExecutionStatus } from "../types/execution";
 import { GlassPanel, IconButton, ProgressRing, StatusPill, type Tone } from "./ui";
 import { cn } from "../lib/cn";
 

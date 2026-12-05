@@ -10,7 +10,7 @@ export interface Agent {
   icon: string;
   color: string;
   enabled: boolean;
-  /** Ids of exec tools (see types/execTool.ts) this agent may request via the Orchestrator.
+  /** Ids of exec tools (see types/execution.ts) this agent may request via the Orchestrator.
    * Omitted means every enabled exec tool is available (unrestricted); an empty array means none. */
   execTools?: string[];
 }

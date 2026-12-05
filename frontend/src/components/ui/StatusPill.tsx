@@ -49,7 +49,7 @@ interface StatusPillProps {
 }
 
 /** Pill/badge with a semantic tone - unifies the status-pill/dot/badge treatments that used to be
- * implemented ad hoc per component (StatusBar text, AgentList dot+text, ToolRegistry dot,
+ * implemented ad hoc per component (StatusBar text, AgentList dot+text, the old tool registry dot,
  * Workbench/Planner task-status pills, ExecutionConsole success/failure badge). */
 export function StatusPill({ tone, children, dot = true, pulse = false, className }: StatusPillProps) {
   return (

@@ -1,12 +1,13 @@
 # 8Rack tools MCP server
 
-8Rack's recon/scanning tools as an MCP server: it runs a fixed catalog of CLI tools (see "What it
-runs" below) over streamable HTTP and returns raw stdout, stderr and
-exit code - the shape 8Rack's parsers expect. It runs on the scanning host, so scans come from that
-host's address, not the machine running 8Rack.
+Every tool 8Rack runs, as an MCP server: a fixed catalog of CLI tools (see "What it runs" below) over
+streamable HTTP, returning raw stdout, stderr and exit code - the shape 8Rack's parsers expect. 8Rack
+has no local executor, so without this server no tool runs. It runs on the scanning host, so scans
+come from that host's address, not the machine running 8Rack.
 
-**8Rack keeps every decision.** The model asks, a human approves, scope is checked (at request and
-confirm time), and only then does 8Rack call this server. The server can't tell an approved request
+**8Rack keeps every decision.** The model asks, a human approves (unless that tool's approval switch
+is off in Tools → MCP servers; passive lookups start off), scope is checked (at request and confirm
+time), and only then does 8Rack call this server. The server can't tell an approved request
 from an unapproved one - it trusts the bearer token. Treat that token like a credential for the
 scanning host: anyone holding it can run scans. See "Decided: HTTP to a separate scanning host" in the
 repo's `DEVELOPMENT.md`.
@@ -119,6 +120,9 @@ whole process group is killed.
 | Content discovery | ffuf, feroxbuster, gobuster, arjun |
 | Vulnerability scanners | nuclei, nikto, sqlmap, dalfox, wpscan |
 | TLS | sslscan |
+| Web | http_request (one request, headers shown, 15 s), curl |
+| DNS | nslookup |
+| Workspace files | read_file (cat), write_file (tee, content on stdin), list_directory (ls -la), search_files (find), grep |
 
 Each has a parser in 8Rack (`backend/src/parsers/`), which reads the output format the tool's fixed
 default arguments produce. Install the ones you want on this host. On Kali all but three are an
@@ -138,7 +142,22 @@ the catalog):
 - naabu: `-nmap-cli`;
 - whatweb: `--custom-plugin`;
 - wpscan: password attacks;
-- dalfox: `server` mode.
+- dalfox: `server` mode;
+- curl and http_request: `-K`/`--config` (attached or bundled too: `-Kfile`, `-sK`), and changing
+  `--proto`/`--proto-redir`. Both always run with `--proto =http,https --proto-redir =http,https`, so a
+  `file://` URL can't read this host's disk;
+- http_request: also every option that sets a method, sends a body, uploads or writes a file (`-X`,
+  `-d`/`--data*`, `--json`, `-F`, `-T`, `-o`, `-O`...). 8Rack runs it without approval by default, so
+  it only reads; curl takes those options and asks first;
+- search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls` options
+  that write files.
+
+Path-shaped arguments must resolve inside the workspace, including the value of `--opt=value`, a value
+attached to a short option (`-o../x`) and a file named after curl's `@` (`@file`, `-d@file`,
+`name=@file`).
+
+**write_file** takes a second, required parameter, `content`, piped to `tee`'s stdin; its folder must
+already exist.
 
 **Wordlists** have to be inside `TOOLS_WORKSPACE_ROOT`, for example `wordlists/common.txt`. A
 symlink out of it is refused like any other path outside, so copy the lists in rather than linking

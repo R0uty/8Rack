@@ -55,7 +55,7 @@ afterEach(async () => {
  * scanning host would. `hang` accepts requests and never answers. */
 async function startServer(
   tools: { name: string; description?: string; _meta?: Record<string, unknown> }[],
-  options: { hang?: boolean; onCall?: (name: string, args: unknown) => CallResult } = {},
+  options: { hang?: boolean; onCall?: (name: string, args: unknown, all: Record<string, unknown>) => CallResult } = {},
 ): Promise<TestServer> {
   const httpServer = http.createServer(async (req, res) => {
     if (options.hang) return;
@@ -71,7 +71,7 @@ async function startServer(
       const name = request.params.name;
       const args = (request.params.arguments ?? {}).args;
       const result = options.onCall
-        ? options.onCall(name, args)
+        ? options.onCall(name, args, request.params.arguments ?? {})
         : {
             structuredContent: { tool: name, stdout: `ran ${name} ${JSON.stringify(args)}`, stderr: "", exitCode: 0, success: true, timedOut: false, truncated: false },
             content: [{ type: "text" as const, text: `ran ${name}` }],
@@ -380,6 +380,22 @@ describe("the enable switch and calling tools", () => {
 
     expect(seen).toEqual(["-sV", "127.0.0.2"]);
     expect(result).toMatchObject({ success: true, stdout: "22/tcp open ssh", exitCode: 0 });
+  });
+
+  it("sends write_file's content as its own parameter, and nothing extra otherwise", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const server = await startServer([{ name: "write_file" }, { name: "nmap" }], {
+      onCall: (_name, _args, all) => {
+        seen.push(all);
+        return { structuredContent: { stdout: "", stderr: "", exitCode: 0, success: true, timedOut: false, truncated: false } };
+      },
+    });
+    await discover(server);
+
+    await callMcpTool("tools", "write_file", ["notes/a.txt"], undefined, "hello");
+    await callMcpTool("tools", "nmap", ["127.0.0.2"]);
+
+    expect(seen).toEqual([{ args: ["notes/a.txt"], content: "hello" }, { args: ["127.0.0.2"] }]);
   });
 
   it("surfaces a tool error as an unsuccessful result, not a throw", async () => {

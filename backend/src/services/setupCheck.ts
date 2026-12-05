@@ -1,8 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { env } from "../config/env.js";
 import { listModels } from "./ollama.js";
 import { loadAgents } from "./agentManager.js";
-import { listExecToolsWithStatus } from "./toolManager.js";
+import { listScanProfiles } from "../extensions/scannerRegistry.js";
 import { refreshServers } from "./mcpClient.js";
 import type { McpServerStatus } from "../types/mcp.js";
 
@@ -20,28 +19,12 @@ export interface SetupItem {
 export interface SetupStatus {
   ollama: SetupItem;
   models: SetupItem[];
-  tools: SetupItem[];
-  /** Each MCP tool server (not the knowledge base), and every enabled tool it lacks. */
+  /** Each MCP tool server (not the knowledge base), every enabled tool it lacks, and every tool the
+   * scan profiles or the Factory Director need that no online server runs. */
   toolServers: SetupItem[];
   /** True when nothing is missing - the dashboard hides the checklist then. */
   ready: boolean;
 }
-
-/** How to install each tool the factory leans on. Go tools assume `go` and `~/go/bin` on PATH, which
- * is where toolManager.ts also looks. */
-const INSTALL: Record<string, string> = {
-  nmap: "sudo apt install nmap   # or: sudo pacman -S nmap / brew install nmap",
-  httpx: "go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest",
-  ffuf: "go install github.com/ffuf/ffuf/v2@latest",
-  katana: "CGO_ENABLED=1 go install github.com/projectdiscovery/katana/cmd/katana@latest",
-  nuclei: "go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
-  subfinder: "go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest",
-  amass: "go install -v github.com/owasp-amass/amass/v4/...@master",
-  whois: "sudo apt install whois   # or: sudo pacman -S whois / brew install whois",
-  dig: "sudo apt install dnsutils   # or: sudo pacman -S bind / brew install bind",
-  nslookup: "sudo apt install dnsutils   # or: sudo pacman -S bind / brew install bind",
-  grep: "sudo apt install ripgrep   # or: sudo pacman -S ripgrep / brew install ripgrep",
-};
 
 /** How to install a tool on a Kali scanning host (mcp-servers/tools). Most are one apt package with the
  * tool's own name; these are the exceptions. */
@@ -49,18 +32,17 @@ const SCANNING_HOST_INSTALL: Record<string, string> = {
   gau: "sudo apt install getallurls && sudo ln -s /usr/bin/getallurls /usr/local/bin/gau",
   waybackurls: "go install github.com/tomnomnom/waybackurls@latest   # with ~/go/bin on PATH",
   httpx: "sudo apt install httpx-toolkit && sudo ln -s /usr/bin/httpx-toolkit /usr/local/bin/httpx",
+  http_request: "sudo apt install curl",
+  dig: "sudo apt install dnsutils",
+  nslookup: "sudo apt install dnsutils",
 };
+
+/** Tools the Factory Director's seeded objectives tell agents to use (factoryDirector.ts), beside
+ * the ones the scan profiles run. */
+const DIRECTOR_TOOLS = ["nmap", "http_request"];
 
 function scanningHostInstall(tool: string): string {
   return SCANNING_HOST_INSTALL[tool] ?? `sudo apt install ${tool}`;
-}
-
-/** The enabled, installed tool of this name on an online tool server, if one runs it in place of a
- * local copy. */
-function remoteCopy(servers: McpServerStatus[], name: string): McpServerStatus | undefined {
-  return servers.find(
-    (s) => s.state === "online" && s.tools.some((t) => t.name === name && t.enabled && t.installed !== false),
-  );
 }
 
 /** One item per tool server, plus one per enabled tool it doesn't have installed. A disabled tool is
@@ -103,13 +85,42 @@ function toolServerItems(servers: McpServerStatus[]): SetupItem[] {
   return items;
 }
 
+/** One item per tool the factory needs that no online tool server runs (listed, enabled, installed).
+ * Left out while no tool server is online: that server's own item already says why. */
+function neededToolItems(servers: McpServerStatus[]): SetupItem[] {
+  const online = servers.filter((s) => s.state === "online");
+  if (online.length === 0) return [];
+  const users = new Map<string, string[]>();
+  for (const profile of listScanProfiles()) {
+    for (const step of profile.steps) {
+      const names = users.get(step.toolId) ?? [];
+      if (!names.includes(profile.name)) users.set(step.toolId, [...names, profile.name]);
+    }
+  }
+  for (const name of DIRECTOR_TOOLS) users.set(name, [...(users.get(name) ?? []), "the Factory Director"]);
+
+  const items: SetupItem[] = [];
+  for (const [name, neededBy] of users) {
+    const copies = online.flatMap((s) => s.tools.filter((t) => t.name === name));
+    // An enabled copy that isn't installed already has its own item from toolServerItems.
+    if (copies.some((t) => t.enabled)) continue;
+    const listed = copies.find((t) => t.installed !== false);
+    items.push({
+      id: `needed:${name}`,
+      label: name,
+      state: "missing",
+      detail: listed
+        ? `Needed by ${neededBy.join(", ")} - enable it in Tools → MCP servers`
+        : `Needed by ${neededBy.join(", ")} - not installed on the scanning host`,
+      fix: listed ? undefined : scanningHostInstall(name),
+    });
+  }
+  return items;
+}
+
 /** Ollama answers to "llama3" for an installed "llama3:latest". */
 function hasModel(installed: Set<string>, model: string): boolean {
   return installed.has(model) || (!model.includes(":") && installed.has(`${model}:latest`));
-}
-
-function onPath(executable: string): boolean {
-  return spawnSync("which", [executable], { encoding: "utf-8" }).status === 0;
 }
 
 /** Everything a first run needs, checked fresh. Before this, each gap only showed up later as a
@@ -163,36 +174,17 @@ export async function getSetupStatus(): Promise<SetupStatus> {
   // Checked fresh too: a tool installed on the scanning host shows up without a restart.
   const servers = (await refreshServers()).filter((s) => !s.knowledgeBase);
 
-  const tools: SetupItem[] = listExecToolsWithStatus()
-    .filter((tool) => tool.enabled && INSTALL[tool.id])
-    .map((tool) => {
-      if (tool.availability === "available") {
-        return { id: `tool:${tool.id}`, label: tool.name, state: "ok", detail: tool.version ?? tool.resolvedPath };
-      }
-      // Agents get the tool server's copy instead (orchestrator.ts#buildToolsPreamble), so nothing fails.
-      const remote = remoteCopy(servers, tool.id);
-      if (remote) {
-        return {
-          id: `tool:${tool.id}`,
-          label: tool.name,
-          state: "ok",
-          detail: `Not on this machine - agents run it on tool server "${remote.id}"`,
-        };
-      }
-      // Something answers to the name but isn't the tool - the python `httpx` CLI is the usual one.
-      const impostor = onPath(tool.executable);
-      return {
-        id: `tool:${tool.id}`,
-        label: tool.name,
-        state: "missing",
-        detail: impostor
-          ? `A different "${tool.executable}" is on PATH - install the real one and put it first.`
-          : `"${tool.executable}" not found on PATH`,
-        fix: INSTALL[tool.id],
-      };
-    });
-
-  const toolServers = toolServerItems(servers);
-  const ready = [ollama, ...models, ...tools, ...toolServers].every((item) => item.state !== "missing");
-  return { ollama, models, tools, toolServers, ready };
+  const toolServers =
+    servers.length === 0
+      ? [
+          {
+            id: "mcp:none",
+            label: "Tool server",
+            state: "missing" as const,
+            detail: "No tool server in MCP_SERVERS (backend/.env) - every tool runs on one. See mcp-servers/tools/README.md.",
+          },
+        ]
+      : [...toolServerItems(servers), ...neededToolItems(servers)];
+  const ready = [ollama, ...models, ...toolServers].every((item) => item.state !== "missing");
+  return { ollama, models, toolServers, ready };
 }

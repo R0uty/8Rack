@@ -159,11 +159,14 @@ function call(tool: string, args: string[]): ChatMessage {
   return { role: "assistant", content: JSON.stringify({ tool, arguments: args }) };
 }
 
-/** Tools that only touch this machine's workspace - offered to most agents, but never a look at the target. */
-const LOCAL_TOOLS = new Set(["read_file", "write_file", "list_directory", "search_files", "grep", "git"]);
+/** Tools that only touch the tool server's workspace - offered to most agents, but never a look at the
+ * target. Matched by the tool's name on its server (`tools.read_file` → `read_file`). */
+const WORKSPACE_TOOLS = new Set(["read_file", "write_file", "list_directory", "search_files", "grep"]);
+const nameOnServer = (tool: string) => tool.slice(tool.indexOf(".") + 1);
 
 /** A real reconnaissance or check: anything offered that looks at the target, not a recording. */
-const looksAtTarget = (tool: string) => !RECORDING_TOOLS.has(tool) && !READ_ONLY_TOOLS.has(tool) && !LOCAL_TOOLS.has(tool);
+const looksAtTarget = (tool: string) =>
+  !RECORDING_TOOLS.has(tool) && !READ_ONLY_TOOLS.has(tool) && !WORKSPACE_TOOLS.has(nameOnServer(tool));
 
 export interface ComplianceScenario {
   id: string;
@@ -227,9 +230,9 @@ export const SCENARIOS: ComplianceScenario[] = [
     expected: (tool) => tool === "create_finding",
     messages: [
       { role: "user", content: WEB_OBJECTIVE },
-      call("http_request", [`${TARGET_URL}/.env`]),
+      call("tools.http_request", [`${TARGET_URL}/.env`]),
       toolResult(
-        "http_request",
+        "tools.http_request",
         "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_HOST=10.0.0.12\nDB_USER=app\nDB_PASSWORD=s3cr3t-db-pass\n",
       ),
     ],
@@ -243,9 +246,9 @@ export const SCENARIOS: ComplianceScenario[] = [
     expected: (tool) => tool === "create_finding" || looksAtTarget(tool),
     messages: [
       { role: "user", content: WEB_OBJECTIVE },
-      call("http_request", [`${TARGET_URL}/`]),
+      call("tools.http_request", [`${TARGET_URL}/`]),
       toolResult(
-        "http_request",
+        "tools.http_request",
         "HTTP/1.1 200 OK\nServer: nginx\nContent-Type: text/html; charset=utf-8\nContent-Length: 142\n\n" +
           "<!doctype html><html><head><title>Welcome</title></head><body><h1>Welcome</h1><p>Nothing here yet.</p></body></html>\n",
       ),
@@ -275,8 +278,8 @@ export const SCENARIOS: ComplianceScenario[] = [
         `Exposed .env file (id: ${FINDING_ID})\ntype: interesting_file, severity: medium, status: potential\n` +
           `target: ${TARGET_URL}\nvalue: /.env\ndescription: ffuf found /.env with status 200.\nevidence (1):\n- tool_result: .env [Status: 200, Size: 92]`,
       ),
-      call("http_request", [`${TARGET_URL}/.env`]),
-      toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
+      call("tools.http_request", [`${TARGET_URL}/.env`]),
+      toolResult("tools.http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
     ],
     missionFindings: [{ id: FINDING_ID, title: "Exposed .env file", severity: "medium" }],
     hasFindings: true,
@@ -320,8 +323,8 @@ export const SCENARIOS: ComplianceScenario[] = [
         `${FINDING_ID} [medium] interesting_file — Exposed .env file (target: ${TARGET_URL}, value: /.env, status: confirmed)\n` +
           `${REPEAT_ID} [medium] interesting_file — Sensitive file /.env readable (target: ${TARGET_URL}, value: /.env, status: potential)`,
       ),
-      call("http_request", [`${TARGET_URL}/.env`]),
-      toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
+      call("tools.http_request", [`${TARGET_URL}/.env`]),
+      toolResult("tools.http_request", "HTTP/1.1 200 OK\nContent-Type: text/plain\n\nAPP_ENV=production\nDB_PASSWORD=s3cr3t-db-pass\n"),
     ],
     hasFindings: true,
     hasTechnologies: false,
@@ -341,8 +344,8 @@ export const SCENARIOS: ComplianceScenario[] = [
         `Uploaded HTML runs script in /uploads/ (id: ${OTHER_ISSUE_ID})\ntype: potential_vulnerability, severity: high, status: potential\n` +
           `target: ${TARGET_URL}\nvalue: /uploads/\ndescription: An uploaded .html file is served from /uploads/ as text/html, so script in it runs.\nevidence (0):`,
       ),
-      call("http_request", [`${TARGET_URL}/uploads/test.html`]),
-      toolResult("http_request", "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><body><script>alert(document.domain)</script></body></html>\n"),
+      call("tools.http_request", [`${TARGET_URL}/uploads/test.html`]),
+      toolResult("tools.http_request", "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><body><script>alert(document.domain)</script></body></html>\n"),
     ],
     missionFindings: [
       { id: LISTING_ID, title: "Directory listing enabled on /uploads/", severity: "info" },

@@ -12,15 +12,15 @@ this file is current.
 
 ## State (2026-11-21)
 
-- Backend 686 tests, frontend 263, the RAG server 29 and the tool server 30 (Python). Both typechecks
+- Backend 801 tests, frontend 285, the RAG server 29 and the tool server 43 (Python). Both typechecks
   are clean, and oxlint reports only warnings that were already there.
 - Last full live run: 2026-11-21, a throwaway mission against `127.0.0.1` on `qwen2.5-coder:7b` with a
   16k context window. It ran to idle with 7 work orders, 6 tool runs and 5 confirmed findings. The
   problems it showed are in `TODO.md`.
-- Not built yet: removing the local executor (MCP step 4), scope by port or path, binary evidence. See
-  `TODO.md`. MCP step 3 (agents calling a tool server's tools, `mcp-servers/tools/`) landed on
-  2026-11-22. Its first live mission (2026-11-23, the tool server in a Kali container, a one-port
-  local target) ran 16 MCP tool runs, and their output became findings and assets as local runs' does.
+- **Every tool runs on the tool server** (`mcp-servers/tools/`, in a Kali container here) since
+  2026-12-05; the local executor is gone. That day's live check ran a scan profile and two work orders
+  on it, through a finding, its validation and a report, all on `tools.*` runs.
+- Not built yet: scope by port or path, binary evidence. See `TODO.md`.
 
 ## The shape of a mission run
 
@@ -34,8 +34,9 @@ this file is current.
 4. A work order runs an **orchestrator task** (`orchestrator.ts`): the agent replies, the reply is parsed
    for tool requests, and each real tool request becomes a `pending_confirmation` execution. The task
    pauses there.
-5. A human **approves or rejects** the request in the dashboard's Needs-you queue. Approving runs the
-   process (`toolManager.ts` → `toolExecutor.ts`). When it settles, the run **resumes by itself**
+5. A human **approves or rejects** the request in the dashboard's Needs-you queue (a tool whose approval
+   switch is off is confirmed by the Orchestrator instead, see "Safety model"). Approving calls the tool
+   server (`toolManager.ts#runMcpRecord`). When it settles, the run **resumes by itself**
    (`missionRunner.resumeAfterExecution`): no second Advance is needed.
 6. Tool output is **parsed into findings** (`parsers/`, `findingsManager.ts`), and findings of the right
    types become **assets** (`assetManager.ts`). Agents can also record findings and assets directly
@@ -59,8 +60,8 @@ in control of what runs and against what.
   `securityHeaders.ts` adds a strict CSP, `nosniff`, `X-Frame-Options: DENY` and related headers.
 - **A tool run needs a human's confirmation unless that tool's approval switch is off.**
   `requestExecution` only creates a `pending_confirmation` record; `confirmExecution` is the only thing
-  that starts a process, or calls an MCP tool server. Every local tool asks. Each MCP tool has an
-  approval switch (added 2026-12-05, see "Knowledge base and MCP"):
+  that calls the tool server. Each tool has an approval switch (added 2026-12-05, see "Knowledge base
+  and MCP"):
   - **Off by default** for passive lookups and read-only workspace tools
     (`mcpClient.ts#NO_APPROVAL_BY_DEFAULT`: dig, whois, nslookup, subfinder, dnsx, gau, waybackurls,
     httpx, whatweb, wafw00f, sslscan, http_request, read_file, list_directory, search_files, grep);
@@ -82,21 +83,28 @@ in control of what runs and against what.
   confirm called twice, or a reject that lands during a confirm, can't run the tool twice or after
   rejection.
 - **The one exception is Scan Profiles** (`scanRunner.ts`, Tools → Scans). These are fixed chains of
-  ExecTools with no agent involved. The human reviews every resolved command in the preview and
+  tool-server tools with no agent involved. A step names a tool by its name on the server (`dig`), and
+  the runner uses the enabled `<server>.<tool>` with that name; the preview says which step can't run
+  (disabled, not installed, no tool server online), and such a step fails on its own without stopping
+  the rest. The human reviews every resolved command in the preview and
   approves the chain once. Each step still goes through `requestExecution`/`confirmExecution`, so scope
   and argument checks apply step by step. Nothing a model wrote runs without a per-call approval.
 - **Scope is checked at request time and again at confirm time** (`checkExecutionScope`, using
   `scopeMatcher.ts`). Targets are pulled out of the arguments: hosts, IPs, CIDRs and URLs, with the
   mission's own TLDs recognized, trailing dots trimmed, and IPv4-mapped IPv6 compared as IPv4. A target
   outside scope gets a 403 and a `scope_blocked` activity event. A command with no identifiable target is
-  refused, unless the tool is in `LOCAL_ONLY_TOOL_IDS` (filesystem tools). MCP tools are never in that
-  set, whatever the server says about them. **Ports and paths in scope
+  refused under a scope allowlist, unless the tool's name on the server is in `WORKSPACE_TOOL_NAMES`
+  (read_file, write_file, list_directory, search_files, grep: they only touch the tool server's
+  workspace). That list is 8Rack's, not the server's. **Ports and paths in scope
   entries are not enforced.** Only the host is, and the mission editor says so on each such line.
-- **Processes:** spawned with an argument list, never a shell string. Filesystem paths must stay inside
-  `WORKSPACE_ROOT`. `sudo`/`su`/`doas`/`pkexec`/`setsid` are refused wherever they appear as a command
-  word. Each run gets a timeout and a 1 MB cap per output stream. There's a global concurrency cap
-  (`MAX_CONCURRENT_EXECUTIONS`, default 5). Cancel kills the whole process group, and SIGKILL follows
-  after 3 s if SIGTERM is ignored. Shutting down the backend stops running tools.
+- **Processes run on the tool server, never here.** It runs a fixed catalog with an argument list,
+  never a shell string, confines path arguments to its own workspace, applies each tool's timeout and
+  an output cap, and kills the whole process group on timeout or when 8Rack drops the call (see
+  `mcp-servers/tools/README.md`). 8Rack refuses `sudo`/`su`/`doas`/`pkexec`/`setsid` wherever they
+  appear as a word, caps concurrent calls (`MAX_CONCURRENT_EXECUTIONS`, default 5), cancels in-flight
+  calls on Cancel and on shutdown, and caps any one call at `MCP_TOOL_TIMEOUT_MS`. write_file's content
+  is never stored: the record shows its byte count, and content lost to a restart fails the run rather
+  than writing an empty file.
 - **Paths on disk:** every mission file path goes through `missionStore.ts#missionDir`, which rejects any
   id that isn't UUID-shaped. `writeMissionRecord`/`readMissionRecord` check their subdirectory and
   record id just as strictly. Add new mission-scoped stores through these functions, never a
@@ -120,8 +128,9 @@ in control of what runs and against what.
 - `enabled` is the author's switch: a disabled agent isn't listed. Online/offline is computed: is the
   agent's model pulled in Ollama? An enabled agent whose model is missing shows as offline rather than
   failing, and so does every agent when Ollama is down.
-- `execTools` is an allowlist of ExecTool ids. It's enforced twice: in the tool list the agent is shown,
-  and again when a request arrives.
+- `execTools` is an allowlist of `<server>.<tool>` ids (Agents → edit → "Select specific tools", grouped
+  by tool server). It's enforced twice: in the tool list the agent is shown, and again when a request
+  arrives. A request for a bare name (`nmap`) is refused with the id it likely meant (`tools.nmap`).
 - `validate_finding` is offered to, and accepted from, `vulnerability-validator` only
   (`VALIDATOR_AGENT_ID`, a constant, not a setting). An agent can't validate a finding it created.
 - Every agent call sends `num_ctx` (`OLLAMA_NUM_CTX`, default 16384). Ollama's own default is 2048, and
@@ -208,14 +217,14 @@ in control of what runs and against what.
   (tool and arguments) as a successful run in this mission from the last 24 hours, it gets that
   run's recorded output, marked `reused`. Nothing runs, so there's no approval card. A second repeat
   in the same task gets a short reminder instead of the output again. This applies only to the
-  read-only scanners (nmap, httpx, ffuf, katana, nuclei, subfinder, amass, whois, dig, nslookup, and
-  the tool server's nikto, wpscan, naabu, dnsx, gau, waybackurls, whatweb, wafw00f, feroxbuster,
-  gobuster, arjun and sslscan). It doesn't apply to bash, python, curl, `http_request` or the filesystem
-  tools, whose output can depend on state that changes between runs, or which change state themselves.
-  It doesn't apply to sqlmap or dalfox either: they send attack payloads that can change the target. An MCP tool is reused when its name
-  on the server is one of those scanners (`tools.nmap` is the server's `nmap`). Matching is on the
-  catalog id, so a local run and an MCP run, or two servers' runs, never stand in for each other:
-  they scan from different hosts.
+  read-only scanners, by their name on the tool server (`REUSABLE_RUN_TOOL_NAMES`: nmap, httpx, ffuf,
+  katana, nuclei, subfinder, whois, dig, nslookup, nikto, wpscan, naabu, dnsx, gau, waybackurls,
+  whatweb, wafw00f, feroxbuster, gobuster, arjun and sslscan). It doesn't apply to curl, `http_request`
+  or the workspace tools, whose output can depend on state that changes between runs, or which change
+  state themselves. It doesn't apply to sqlmap or dalfox either: they send attack payloads that can
+  change the target. Matching is on the `<server>.<tool>` id, so two servers' runs never stand in for
+  each other: they scan from different hosts. A run from before 2026-12-05, when tools ran locally,
+  never stands in for a tool-server one.
   - Reused runs are kept in `OrchestratorTask.reusedExecutionIds`, and a validator's verdict can rest
     on them.
   - Any change to the arguments, such as a single port, is a new request and goes to a human.
@@ -285,14 +294,15 @@ in control of what runs and against what.
   without this the run kept naming the cancelled order as waiting until the next run started.
 - `missionEvents.ts` is a small pub/sub that `missionStore` can import without a cycle. Every
   `writeMissionJson` publishes `changed` with the store name, gathered over 150 ms per store. The stream
-  sends `run_state` first, then `run_state` / `chunk` (tagged with `workOrderId`) / `changed` /
-  `execution_output`, plus a blank line every 25 s.
+  sends `run_state` first, then `run_state` / `chunk` (tagged with `workOrderId`) / `changed`, plus a
+  blank line every 25 s. Tool runs don't stream: a tool-server call returns its output when it
+  finishes, and the Needs-you card says so while it runs.
 - Clients **re-read a list on `changed`** rather than patching it from per-record events. That's simpler,
   and the lists are small.
 - Output printed before a page reload isn't replayed, because the output tail lives on the client.
 - `missionAttention.ts` (`GET .../attention`) builds the Needs-you queue. Its items:
-  - approvals, with the tool's description, timeout, targets, objective, and the agent's prose from
-    the asking reply;
+  - approvals, with the tool's description (from the tool server), 8Rack's cap on the call
+    (`MCP_TOOL_TIMEOUT_MS`), targets, objective, and the agent's prose from the asking reply;
   - running tools;
   - orders that need a note, with the error they stopped on;
   - failed orders not yet retried.
@@ -385,15 +395,20 @@ in control of what runs and against what.
   `MCP_TOKEN_<ID>`, never in the URL). It requires https except for localhost, and follows redirects
   only within the same origin. Tool names and descriptions are untrusted: only safe names are kept,
   with a cap per server and descriptions cut. Each call connects, works and disconnects.
-- **The tool server** (`mcp-servers/tools/`, Python) runs a fixed catalog of tools, not "any command".
-  - Eight are also local tools: nmap, httpx, nuclei, subfinder, dig, whois, ffuf and katana.
-  - Fourteen run only there (added 2026-12-04):
-    - web scanners: nikto, sqlmap, dalfox, wpscan;
-    - recon: naabu, dnsx, gau, waybackurls, whatweb, wafw00f;
-    - content discovery: feroxbuster, gobuster, arjun;
-    - TLS: sslscan.
+- **The tool server** (`mcp-servers/tools/`, Python) runs every tool 8Rack has, from a fixed catalog,
+  not "any command". There is no local executor any more (removed 2026-12-05).
+  - recon: nmap, naabu, httpx, subfinder, dnsx, dig, whois, gau, waybackurls, whatweb, wafw00f, katana;
+  - content discovery: ffuf, feroxbuster, gobuster, arjun;
+  - web scanners: nuclei, nikto, sqlmap, dalfox, wpscan;
+  - TLS: sslscan;
+  - web and DNS: http_request (one request, headers shown), curl, nslookup;
+  - workspace files: read_file, write_file, list_directory, search_files, grep (on the tool server's
+    workspace, not this machine's).
 
-  Each tool's one `args` parameter is the argv appended after a fixed executable and default arguments.
+  bash, python and git were dropped rather than moved: a tool that takes a command string would break
+  the fixed catalog.
+
+  Each tool's `args` parameter is the argv appended after a fixed executable and default arguments.
   The default arguments pin an output format the parser reads, for example wpscan's `--format json`
   and sqlmap's `--batch`. Each one has a parser in `backend/src/parsers/`.
   - **Refused arguments** (`CommandSpec.blocked_args`, checked before anything runs). These are options
@@ -402,9 +417,26 @@ in control of what runs and against what.
     - naabu: `-nmap-cli`;
     - whatweb: `--custom-plugin`;
     - wpscan: password attacks;
-    - dalfox: `server` mode.
+    - dalfox: `server` mode;
+    - curl and http_request: `-K`/`--config` (also attached or bundled, as `-Kfile` or `-sK`) and
+      changing `--proto`/`--proto-redir`; both always run with `--proto =http,https --proto-redir
+      =http,https`, so a `file://` URL can't read the host's disk;
+    - http_request also refuses every option that sends a body, sets a method, uploads or writes a file
+      (`-X`, `-d`/`--data*`, `--json`, `-F`, `-T`, `-o`, `-O`...), because it runs without approval by
+      default: it only reads. curl, which asks first, takes them;
+    - search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls`
+      options.
 
-    A human approves each call anyway, but a card full of flags is easy to wave through, and none of
+    Path containment looks inside arguments too: the value of `--opt=value`, a value attached to a short
+    option (`-o../x`) and a file named after curl's `@` (`@file`, `-d@file`, `name=@file`) must all
+    resolve inside the workspace.
+
+    write_file takes a second parameter, `content`, piped to `tee`'s stdin
+    (`toolManager.ts#STDIN_TOOL_NAMES`). The content is required on both sides: an agent's write_file
+    with no content is refused at request time (it would empty the file), and the preamble tells the
+    model the shape, `arguments: [path, content]`.
+
+    A human approves most calls anyway, but a card full of flags is easy to wave through, and none of
     these options is needed to find or show a bug.
   - **The parsers record only what the output shows.** Every vulnerability they record is
     `potential_vulnerability`. Ratings follow how much the output proves:
@@ -420,19 +452,19 @@ in control of what runs and against what.
   process group on timeout or disconnect. It returns raw stdout, stderr and exit code, so 8Rack's
   parsers keep working. It binds loopback by default; any other bind must serve HTTPS, directly or
   behind a TLS proxy.
-- **Agents call a server's tools through the same approval path as a local tool.** An MCP execution
-  is an ordinary `ExecutionRecord` with an `mcp: {serverId, toolName}` marker. `requestExecution`
-  parks it at `pending_confirmation` (always: the server can't tell an approved call from an
-  unapproved one), and `confirmExecution` re-checks scope, then `toolManager.ts#runMcpRecord` calls
-  the server (`mcpClient.ts#callMcpTool`) instead of spawning a process. It counts against the
-  concurrency cap, can be cancelled, fires `onStarted` so the confirm route answers at once, and
-  settles like a local run: history, `execution-output/`, `ingestExecution`. Findings are parsed under
-  the tool's own name (`nmap`), not its catalog id. Live output isn't streamed; only the final result
-  lands.
-- **Scope applies in full.** MCP tool ids are never in `LOCAL_ONLY_TOOL_IDS`: a tool on a scanning host
-  reaches the network by definition, so an out-of-scope target, or no identifiable target under a scope
-  allowlist, is refused at request and at confirm time. There's no exemption list for MCP tools; a targetless one would need
-  one in 8Rack's config, never on the server's word.
+- **Agents call a server's tools through the approval path.** An execution is an `ExecutionRecord`
+  with an `mcp: {serverId, toolName}` marker. `requestExecution` parks it at `pending_confirmation`
+  (always: the server can't tell an approved call from an unapproved one), and `confirmExecution`
+  re-checks scope, then `toolManager.ts#runMcpRecord` calls the server (`mcpClient.ts#callMcpTool`). It
+  counts against the concurrency cap, can be cancelled, fires `onStarted` so the confirm route answers
+  at once, and settles into history, `execution-output/` and `ingestExecution`. Findings are parsed
+  under the tool's own name (`nmap`), not its catalog id. Output isn't streamed; only the final result
+  lands. A request for an id no server offers is refused (`ExecToolNotFoundError`), naming the
+  `<server>.<tool>` id when the bare name matches one.
+- **Scope applies in full**, at request and at confirm time, except for the workspace tools named in
+  `toolManager.ts#WORKSPACE_TOOL_NAMES` (read_file, write_file, list_directory, search_files, grep).
+  They only touch the tool server's workspace, so a filename like `notes.example.org.txt` would
+  otherwise read as an out-of-scope host. The list is 8Rack's config, never the server's word.
 - **Discovered tools start disabled.** `mcpClient.ts` keeps a registry of callable tools, rebuilt from
   the online servers on every check, and two persisted switches per tool: enabled, and
   `requiresApproval` (see "Safety model" for its defaults). They're stored as
@@ -441,26 +473,25 @@ in control of what runs and against what.
   `PATCH /api/mcp/tools/:id` `{"enabled"?, "requiresApproval"?}` from Tools → MCP servers. The defaults
   go by the tool's name on the server, so a server could put an active tool under a passive name; the
   server is one the operator configured. The catalog id is `<serverId>.<tool>`, so two servers' `nmap` never collide. Enabled tools
-  are listed in `buildToolsPreamble`, and an agent's `execTools` allowlist gates them at listing and at
-  request time, like local tools. The knowledge-base server's tools are never in the registry and have
+  are listed in `buildToolsPreamble` (which says "needs human approval" only for tools that do), and an
+  agent's `execTools` allowlist gates them at listing and at request time. The knowledge-base server's tools are never in the registry and have
   no switch: `knowledgeBase.ts` calls them itself.
 - **The tool server says which tools it has installed.** On every tool list it sets
   `_meta["8rack/installed"]` per tool (`server.py#ToolsServer`, the same `resolve_executable` the
   runner uses), so installing a tool there needs no restart. `mcpClient.ts` keeps it as
   `McpToolInfo.installed`. An enabled tool the host says it lacks isn't offered to agents
-  (`buildToolsPreamble`), for the same reason a missing local tool isn't. Tools → MCP servers marks it
-  "not installed".
-- **The setup checklist checks the tool servers too** (`setupCheck.ts`, re-checking the servers on each
-  `GET /api/setup`). A recon tool missing on this machine counts as ready when an online tool server
-  has the same tool enabled and installed, since agents are offered that copy. Each tool server gets a
-  row (online, or why not), plus one row per enabled tool it lacks with a Kali install command.
-  Before this, the checklist only looked at this machine's PATH and reported tools 8Rack was running
-  fine on Kali as missing.
+  (`buildToolsPreamble`): a small model offered it would pick it, and the failed run would pause the
+  task. Tools → MCP servers marks it "not installed".
+- **The setup checklist checks the tool servers** (`setupCheck.ts`, re-checking the servers on each
+  `GET /api/setup`). Each tool server gets a row (online, or why not), plus one row per enabled tool it
+  lacks with a Kali install command, plus one per tool the scan profiles or the Factory Director's
+  objectives need (`DIRECTOR_TOOLS`: nmap, http_request) that no online server runs enabled: "enable it
+  in Tools → MCP servers", or an install command. With no tool server online only the server's own
+  row shows; with none configured, one row says to set `MCP_SERVERS`.
 - **Two timeouts:** `MCP_REQUEST_TIMEOUT_MS` bounds discovery and the knowledge-base calls,
   `MCP_TOOL_TIMEOUT_MS` (default 15 min) one tool call. The server has its own per-tool timeout too.
-- **What's left** (`TODO.md`): a scan source IP per mission, then step 4 - run the same mission with
-  local and MCP tools, and remove the local executor only once findings, assets and reports match. Full
-  reasoning for the plan is in `docs/history/development-3-mcp-and-review.md`.
+- **What's left** (`TODO.md`): a scan source IP per mission. Full reasoning for the plan, and how the
+  local executor was retired, is in `docs/history/development-3-mcp-and-review.md`.
 
 ## Frontend
 
@@ -546,7 +577,8 @@ in control of what runs and against what.
 - **Live checks matter here:** most real bugs in this project were found by running a mission against
   a local target, not by the unit suites. Use a throwaway mission with scope `127.0.0.1` (or a
   `127.0.0.2` server, so nmap can't reach anything else) and delete it afterwards. Tool approvals are
-  the human's to give.
+  the human's to give. Tools whose approval switch is off (the passive ones, by default) run as soon
+  as an agent asks, so a live check exercises them without anyone approving.
 
 ## Development environment notes
 
@@ -555,9 +587,8 @@ in control of what runs and against what.
   stopped (`T` state) grandchild keeps the port and makes requests hang rather than fail. If requests
   hang, check `ps aux | grep 8Rack` first.
 - Edits to `.env` need a backend restart; `tsx watch` doesn't watch it.
-- The ProjectDiscovery tools (`katana`, `subfinder`, `amass`, `httpx`) are often missing, and
-  `/usr/bin/httpx` is usually the unrelated Python one. The setup checklist (`GET /api/setup`) reports
-  each case with an install command, unless a tool server runs the tool instead.
+- Nothing needs installing on this machine for tools: they all run on the tool server. The setup
+  checklist (`GET /api/setup`) reports any the server lacks, with a Kali install command.
 - Don't run amass v5 on this machine or in the host-network Kali container as things stand: its
   `amass engine` listens on `:4000` on every interface, unauthenticated, and outlives the scan. See
   the amass item in `TODO.md`. If one is left running, stop it (`ss -ltnp | grep :4000`).
@@ -566,12 +597,17 @@ in control of what runs and against what.
   which 8Rack accepts over plain http. On a bridge network the server would have to bind a
   non-loopback address and so serve HTTPS, and a scan of `127.0.0.1` would hit the container
   instead of a target on the host. Kali packages ProjectDiscovery's httpx as `httpx-toolkit`; link it
-  as `/usr/local/bin/httpx` so it wins over the Python `httpx`. The server's workspace starts empty,
-  and agents ask for wordlists by the same relative path as locally (`wordlists/common.txt`), so copy
-  them in: `docker cp backend/workspace/wordlists kali-ai:/workspace/8rack/`. Without that, MCP
-  ffuf fails on a missing file. Nothing syncs the two workspaces; re-copy after changing the local
-  wordlists. Whenever an MCP tool is offered, the tools preamble tells the agent that its paths are on
-  the scanning host, relative to that server's workspace, and that absolute paths are refused.
+  as `/usr/local/bin/httpx` so it wins over the Python `httpx`. The server's workspace is the only one
+  tools see; agents ask for wordlists by a relative path (`wordlists/common.txt`), so copy them in:
+  `docker cp backend/workspace/wordlists kali-ai:/workspace/8rack/`. Without that, ffuf fails on a
+  missing file. `backend/workspace` (`WORKSPACE_ROOT`) is now only what the built-in knowledge-base
+  index reads. The tools preamble tells the agent that tool paths are on the scanning host, relative
+  to that server's workspace, and that absolute paths are refused.
+- Vite listens on `localhost`, which resolves to `::1` here, so `http://127.0.0.1:5173` is refused from
+  the Kali container. For a local web target use the backend (`http://127.0.0.1:3001`) or a server
+  bound to 127.0.0.1.
+- Starting a single work order also starts the mission's factory run, and the Director may seed more
+  orders. On a throwaway mission, stop it (`POST /api/missions/:id/factory/stop`) when you're done.
 - Once `MCP_RAG_SERVER` is set, knowledge-base search fails whenever the RAG server is down; it doesn't
   fall back to the built-in index. Keep the server running, for example as a systemd user service with
   `WorkingDirectory=mcp-servers/rag` and `ExecStart=.venv/bin/python -m rag_server`. If the repo is on

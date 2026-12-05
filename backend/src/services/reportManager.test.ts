@@ -9,7 +9,7 @@ import { FindingNotFoundError, NoFindingsSelectedError, ReportNotFoundError } fr
 import type { AgentWithStatus } from "../types/agent.js";
 import type { ChatResponseChunk } from "../types/ollama.js";
 import type { Finding } from "../types/finding.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 vi.mock("./missionStore.js", () => ({
   listMissionIds: vi.fn(async () => []),

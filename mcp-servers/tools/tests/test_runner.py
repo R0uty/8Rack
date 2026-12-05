@@ -57,3 +57,39 @@ async def test_a_blocked_argument_is_refused_before_anything_runs(settings):
         await run_command(spec, ["-u", "x", "--os-shell=1"], settings)
     result = await run_command(spec, ["--os-shellx"], settings)
     assert result["success"] is True
+
+
+@pytest.mark.anyio
+async def test_write_file_writes_its_content_inside_the_workspace(settings):
+    from tools_server.catalog import default_catalog
+
+    write_file = next(spec for spec in default_catalog() if spec.id == "write_file")
+    (settings.workspace_root / "notes").mkdir()
+    result = await run_command(write_file, ["notes/a.txt"], settings, stdin=b"hi")
+    assert result["success"] is True
+    assert (settings.workspace_root / "notes" / "a.txt").read_text() == "hi"
+
+
+@pytest.mark.anyio
+async def test_write_file_refuses_a_path_outside(settings):
+    from tools_server.catalog import default_catalog
+
+    write_file = next(spec for spec in default_catalog() if spec.id == "write_file")
+    with pytest.raises(ToolError, match="resolves outside the workspace root"):
+        await run_command(write_file, ["../x"], settings, stdin=b"hi")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "arg",
+    ["-o../x", "--output=../x", "-T/etc/passwd", "@/etc/passwd", "-d@/proc/self/environ", "f=@/etc/passwd", "--data-binary=@/etc/x"],
+)
+async def test_an_attached_or_at_path_outside_the_workspace_is_refused(settings, arg):
+    with pytest.raises(ToolError, match="resolves outside the workspace root"):
+        await run_command(ECHO, [arg], settings)
+
+
+@pytest.mark.anyio
+async def test_urls_and_dns_servers_are_not_paths(settings):
+    result = await run_command(ECHO, ["-uhttps://example.com/a", "@8.8.8.8", "https://example.com/?a=@/x", "-silent"], settings)
+    assert result["success"] is True

@@ -1,20 +1,19 @@
 /**
- * Deterministic (non-agent) chained tool execution: pick a target + a preset ScanProfile, run
- * every step's underlying ExecTool in sequence through the existing toolManager pipeline (so
- * workspace containment, executable-availability checks, and Findings ingestion all apply
- * unchanged) — one human confirmation for the whole profile up front, not one per step, since the
- * steps and their arguments are fixed by the profile rather than chosen at runtime by an LLM.
- * Supersedes the original in-process `Scanner.scan()` stub.
+ * Deterministic (non-agent) chained tool execution: pick a target + a preset ScanProfile, run every
+ * step's tool-server tool in sequence through the toolManager pipeline (so the scope check and
+ * Findings ingestion apply unchanged) — one human confirmation for the whole profile up front, not one
+ * per step, since the steps and their arguments are fixed by the profile rather than chosen at runtime
+ * by an LLM.
  */
 
 export type ScanStepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
 
 export interface ScanProfileStep {
-  /** An ExecTool id (see types/execTool.ts) — must be a registered, enabled tool. */
+  /** The tool's name on the tool server ("nmap"); scanRunner resolves it to the enabled `<server>.<tool>`. */
   toolId: string;
   /** May contain the literal placeholder "{target}", substituted with the run's target at request time. */
   arguments: string[];
-  /** Defaults to the underlying ExecTool's name if omitted. */
+  /** Defaults to the tool's name if omitted. */
   label?: string;
 }
 

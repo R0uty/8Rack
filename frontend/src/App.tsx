@@ -18,7 +18,7 @@ import { useMissions } from "./hooks/useMissions";
 import { useSelectedMission } from "./hooks/useSelectedMission";
 import { useMissionEventStream, useRefreshOnChange } from "./hooks/useMissionEvents";
 import { AppNavContext, type AppNav } from "./lib/appNav";
-import { useTools } from "./hooks/useTools";
+import { useMcpServers } from "./hooks/useMcpServers";
 import { useTheme } from "./hooks/useTheme";
 import type { AgentWithStatus } from "./types/agent";
 import type { Mission } from "./types/mission";
@@ -45,10 +45,10 @@ function App() {
     remove: removeMission,
   } = useMissions();
   const { mission, select: selectMission } = useSelectedMission(missions);
-  // Tool list isn't mission-scoped (only execution history is) - null just skips fetching
-  // executions this hook would otherwise pull in, since App.tsx only needs it for AgentEditor's
-  // tool-access preview.
-  const { tools: execTools } = useTools(null);
+  // The tools an agent can be allowed: every enabled tool on a tool server (not the knowledge base's),
+  // for AgentEditor's tool-access picker and preview.
+  const { servers: mcpServers } = useMcpServers();
+  const execTools = (mcpServers ?? []).filter((s) => !s.knowledgeBase).flatMap((s) => s.tools.filter((t) => t.enabled));
   const { theme, toggle: toggleTheme } = useTheme();
   const [activeView, setActiveView] = useState<AppView>("factory");
   // Every view a user has ever switched to stays mounted forever after - a view's own React state

@@ -4,7 +4,7 @@ import { ExecutionConsole } from "./ExecutionConsole";
 import { GlassPanel, StatusPill, type Tone, Notice } from "./ui";
 import { relativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/cn";
-import type { ExecutionRecord, ExecutionStatus } from "../types/execTool";
+import type { ExecutionRecord, ExecutionStatus } from "../types/execution";
 import type { AgentWithStatus } from "../types/agent";
 
 interface ExecutionHistoryPanelProps {

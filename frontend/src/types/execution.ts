@@ -1,28 +1,4 @@
-export type ExecToolCategory = "recon" | "network" | "web" | "fuzzing" | "analysis" | "os" | "reporting";
-export type OutputParserKind = "text" | "lines" | "json";
-
-export interface ExecTool {
-  id: string;
-  name: string;
-  description: string;
-  category: ExecToolCategory;
-  executable: string;
-  defaultArguments: string[];
-  allowedArguments?: string[];
-  timeout: number;
-  enabled: boolean;
-  requiresConfirmation: boolean;
-  parser: OutputParserKind;
-  icon: string;
-}
-
-export type ExecToolAvailability = "available" | "unavailable";
-
-export interface ExecToolWithStatus extends ExecTool {
-  availability: ExecToolAvailability;
-  resolvedPath?: string;
-  version?: string;
-}
+/** Mirrors backend/src/types/execution.ts. */
 
 export interface ExecutionResult {
   stdout: string;
