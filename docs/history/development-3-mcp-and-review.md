@@ -1652,3 +1652,12 @@ lifecycle and dispatch, and the rest is in `services/orchestrator/`:
 - **`sendsDataOrChangesMethod` stays.** The plan was to drop it once curl's profile said what it
   needs, but a profile can't express it: curl's GET can be answered from an earlier run in the
   task, and its POST can't. The check is per request, so it belongs with the guard.
+
+## The compliance harness moved out of services/ (2026-12-05)
+
+Architecture review, step 3, the last of the three. `services/toolCallCompliance.ts` (578 lines) is a
+measuring tool run by hand (`npm run compliance`), not something the server uses, but it sat beside the
+services the server runs. It's now `src/cli/compliance/harness.ts`, with its test as `harness.test.ts`,
+next to the CLI entry (`src/cli/toolCallCompliance.ts`, unchanged, so `npm run compliance` is too).
+Only paths changed: 847 tests pass, and the entry still loads the harness. `services/` now holds only
+what the server runs.

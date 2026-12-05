@@ -42,7 +42,7 @@ export function buildMissionContextLines(mission: Mission | undefined): string[]
 }
 
 /** What the preamble normally reads from the mission's live state. The tool-call compliance harness
- * (toolCallCompliance.ts) passes it instead, so it sees the same catalog a real order would without a
+ * (cli/compliance/harness.ts) passes it instead, so it sees the same catalog a real order would without a
  * mission on disk. */
 export interface PreambleContext {
   mission?: Mission;

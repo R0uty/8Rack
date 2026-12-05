@@ -101,7 +101,7 @@ async function withScopeHosts(mission: Mission, assets: Asset[]): Promise<Asset[
  * duplicates (never seeds a second work order while a matching one is still in progress).
  */
 // The objectives each seeded order starts from. Exported so the tool-call compliance harness
-// (toolCallCompliance.ts) measures agents on exactly what the factory sends them.
+// (cli/compliance/harness.ts) measures agents on exactly what the factory sends them.
 
 export function reconObjective(scope: string[]): string {
   return (
