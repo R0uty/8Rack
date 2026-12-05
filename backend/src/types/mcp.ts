@@ -19,6 +19,9 @@ export interface McpToolInfo {
   description: string;
   /** A discovered tool starts disabled; a human enables it before any agent can call it. Persisted. */
   enabled: boolean;
+  /** Whether a human approves each run first. Defaults to false for passive lookups and read-only
+   * workspace tools (mcpClient.ts#NO_APPROVAL_BY_DEFAULT), true for everything else. Persisted. */
+  requiresApproval: boolean;
   /** Whether the scanning host has the tool's executable, from the server's `8rack/installed` `_meta`
    * (mcp-servers/tools reports it on every list). Absent when the server doesn't say. */
   installed?: boolean;

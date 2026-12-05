@@ -816,6 +816,7 @@ describe("MCP tool executions", () => {
     toolName: "nmap",
     description: "Network scanner on the scanning host.",
     enabled: true,
+    requiresApproval: true,
     ...overrides,
   });
 

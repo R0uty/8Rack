@@ -362,7 +362,7 @@ describe("createTask", () => {
 
   const mcpTool = (id: string, enabled: boolean) => {
     const [serverId, toolName] = id.split(".");
-    return { id, serverId, toolName, description: `${toolName} on the scanning host.`, enabled };
+    return { id, serverId, toolName, description: `${toolName} on the scanning host.`, enabled, requiresApproval: true };
   };
 
   it("lists enabled MCP tools by their <server>.<tool> id, and leaves disabled ones out", async () => {
