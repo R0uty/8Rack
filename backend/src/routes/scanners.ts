@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { listScanProfiles } from "../extensions/scannerRegistry.js";
-import { abortOnClientDisconnect } from "./streamUtils.js";
+import { abortOnClientDisconnect, streamNdjson } from "./streamUtils.js";
 import { cancelScanRun, createScanRun, getScan, listScans, previewScan } from "../services/scanRunner.js";
 import type { ScanEvent } from "../services/scanRunner.js";
 import { ScanRunNotFoundError } from "../services/errors.js";
@@ -121,25 +121,13 @@ missionScansRouter.post("/", async (req, res, next) => {
     }
   });
 
-  res.setHeader("Content-Type", "application/x-ndjson");
-  res.setHeader("Cache-Control", "no-cache");
-
-  try {
+  await streamNdjson(res, next, async (write) => {
     const scan = await createScanRun(missionIdOf(req), body.profileId, body.target, (event: ScanEvent) => {
       if (event.type === "scan") scanId = event.scan.id;
-      res.write(`${JSON.stringify(event)}\n`);
+      write(event);
     });
-    res.write(`${JSON.stringify({ type: "done", scan })}\n`);
-    res.end();
-  } catch (err) {
-    if (!res.headersSent) {
-      next(err);
-      return;
-    }
-    const message = err instanceof Error ? err.message : "Unknown error";
-    res.write(`${JSON.stringify({ type: "error", error: message })}\n`);
-    res.end();
-  }
+    write({ type: "done", scan });
+  });
 });
 
 missionScansRouter.post("/:id/cancel", (req, res, next) => {

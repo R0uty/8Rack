@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startTestServer, type TestServer } from "../test-utils/httpHarness.js";
 import { getMission } from "../services/missionManager.js";
-import { deleteFinding, getFinding, listFindings, updateFinding } from "../services/findingsManager.js";
+import { createFinding, deleteFinding, getFinding, listFindings, lookupCvesForFinding, searchFindings, updateFinding } from "../services/findingsManager.js";
 import { addScreenshot, readScreenshot, removeScreenshot, removeScreenshotFiles } from "../services/findingEvidence.js";
-import { InvalidEvidenceError } from "../services/errors.js";
+import { CveLookupError, FindingNotFoundError, InvalidEvidenceError } from "../services/errors.js";
 import { listExecutions } from "../services/toolManager.js";
 import type { Finding } from "../types/finding.js";
 import type { ExecutionRecord } from "../types/execution.js";
@@ -167,5 +167,70 @@ describe("screenshot evidence", () => {
 
     expect((await server.request("DELETE", "/api/findings/f1")).status).toBe(204);
     expect(removeScreenshotFiles).toHaveBeenCalledWith(f);
+  });
+});
+
+describe("findings routes: create, search, filter, patch, delete", () => {
+  const body = { type: "potential_vulnerability", severity: "high", title: "XSS", description: "d", target: "http://h", value: "/q" };
+
+  it("adds a finding by hand with 201", async () => {
+    vi.mocked(createFinding).mockResolvedValue(finding("new"));
+    const res = await server.request("POST", `/api/missions/${M1}/findings`, body);
+    expect(res.status).toBe(201);
+    expect(res.body.finding.id).toBe("new");
+    expect(createFinding).toHaveBeenCalledWith(M1, body);
+  });
+
+  it("refuses a finding missing a required field or with a bad type or severity", async () => {
+    for (const bad of [{ ...body, title: " " }, { ...body, type: "rumour" }, { ...body, severity: "apocalyptic" }, { ...body, tags: "x" }]) {
+      expect((await server.request("POST", `/api/missions/${M1}/findings`, bad)).status).toBe(400);
+    }
+    expect(createFinding).not.toHaveBeenCalled();
+  });
+
+  it("404s a finding for a mission that doesn't exist", async () => {
+    expect((await server.request("POST", "/api/missions/33333333-3333-4333-8333-333333333333/findings", body)).status).toBe(404);
+  });
+
+  it("passes the valid filters from the query on, and drops the rest", async () => {
+    await server.request("GET", `/api/missions/${M1}/findings?type=port&severity=bogus&tool=nmap&minConfidence=0.5&target=%20`);
+    expect(listFindings).toHaveBeenCalledWith(M1, { type: "port", tool: "nmap", minConfidence: 0.5 });
+  });
+
+  it("searches, and needs a query", async () => {
+    vi.mocked(searchFindings).mockReturnValue([finding("hit")]);
+    const res = await server.request("GET", `/api/missions/${M1}/findings/search?q=xss`);
+    expect(res.body.findings.map((f: Finding) => f.id)).toEqual(["hit"]);
+    expect(searchFindings).toHaveBeenCalledWith(M1, "xss");
+    expect((await server.request("GET", `/api/missions/${M1}/findings/search?q=`)).status).toBe(400);
+  });
+
+  it("refuses a malformed patch, and 404s an unknown finding", async () => {
+    expect((await server.request("PATCH", "/api/findings/f1", { status: "made_up" })).status).toBe(400);
+    expect((await server.request("PATCH", "/api/findings/f1", { confidence: "high" })).status).toBe(400);
+    expect(updateFinding).not.toHaveBeenCalled();
+
+    vi.mocked(updateFinding).mockRejectedValue(new FindingNotFoundError("gone"));
+    const res = await server.request("PATCH", "/api/findings/gone", { status: "confirmed" });
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe("FINDING_NOT_FOUND");
+  });
+
+  it("deletes a finding", async () => {
+    vi.mocked(getFinding).mockReturnValue(finding("f1"));
+    vi.mocked(deleteFinding).mockResolvedValue(undefined as never);
+    expect((await server.request("DELETE", "/api/findings/f1")).status).toBe(204);
+    expect(deleteFinding).toHaveBeenCalledWith("f1");
+  });
+
+  it("looks up CVEs, and answers 502 when NVD fails", async () => {
+    vi.mocked(lookupCvesForFinding).mockResolvedValueOnce([finding("cve")]);
+    const ok = await server.request("POST", "/api/findings/f1/cve-lookup");
+    expect(ok.body.findings.map((f: Finding) => f.id)).toEqual(["cve"]);
+
+    vi.mocked(lookupCvesForFinding).mockRejectedValueOnce(new CveLookupError("NVD timed out"));
+    const res = await server.request("POST", "/api/findings/f1/cve-lookup");
+    expect(res.status).toBe(502);
+    expect(res.body.code).toBe("CVE_LOOKUP_FAILED");
   });
 });

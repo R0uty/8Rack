@@ -17,6 +17,7 @@ import {
   ScanTargetRequiredError,
 } from "./errors.js";
 import type { ScanPreview, ScanProfile, ScanProfileStep, ScanRun, ScanStepRun } from "../types/scanner.js";
+import { SCAN_LIFECYCLE, moveTo, recoverInterrupted } from "./statusLifecycle.js";
 
 const scans = new Map<string, ScanRun>();
 const SCANS_FILE = "scans.json";
@@ -82,16 +83,16 @@ export async function loadScansFromDisk(): Promise<void> {
 /** The loop driving a "running" scan died with the old process - left as is, it would read as running
  * forever, and cancelling it would only set a flag nothing checks any more. */
 function recoverInterruptedScan(run: ScanRun): ScanRun {
-  if (run.status !== "running") return run;
-  run.status = "cancelled";
-  run.finishedAt = Date.now();
-  for (const step of run.steps) {
-    if (step.status === "pending" || step.status === "running") {
-      step.status = "skipped";
-      step.error = "The backend restarted during this scan.";
+  return recoverInterrupted(SCAN_LIFECYCLE, run, () => {
+    moveTo(SCAN_LIFECYCLE, run, "cancelled");
+    run.finishedAt = Date.now();
+    for (const step of run.steps) {
+      if (step.status === "pending" || step.status === "running") {
+        step.status = "skipped";
+        step.error = "The backend restarted during this scan.";
+      }
     }
-  }
-  return run;
+  });
 }
 
 export function listScans(missionId: string): ScanRun[] {
@@ -249,7 +250,7 @@ export async function createScanRun(
     await persistScans(missionId);
   }
 
-  run.status = cancelledScans.has(run.id) ? "cancelled" : "completed";
+  moveTo(SCAN_LIFECYCLE, run, cancelledScans.has(run.id) ? "cancelled" : "completed");
   run.finishedAt = Date.now();
   cancelledScans.delete(run.id);
   activeExecutionByScan.delete(run.id);

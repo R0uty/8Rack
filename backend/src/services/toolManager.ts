@@ -18,6 +18,7 @@ import {
 } from "./errors.js";
 import type { ExecutionRecord, ExecutionResult, ToolRequestBody } from "../types/execution.js";
 import { toolNamesWhere } from "./toolProfiles.js";
+import { EXECUTION_LIFECYCLE, moveTo, recoverInterrupted } from "./statusLifecycle.js";
 
 const executions = new Map<string, ExecutionRecord>();
 const runningControllers = new Map<string, AbortController>();
@@ -153,16 +154,17 @@ function failedResult(message: string): ExecutionResult {
  * content (kept out of the record on purpose, see pendingStdin) - confirming it would truncate its
  * target file to nothing. Both settle as failed, which pauses any waiting task for human guidance. */
 function recoverInterruptedExecution(record: ExecutionRecord): ExecutionRecord {
-  const interrupted = record.status === "running";
-  const lostStdin = record.status === "pending_confirmation" && / \(stdin: \d+ bytes\)$/.test(record.resolvedCommand);
-  if (!interrupted && !lostStdin) return record;
-  record.status = "failed";
-  record.finishedAt = Date.now();
-  record.result = failedResult(
-    interrupted
-      ? "The backend restarted while this was running - the outcome is unknown."
-      : "The backend restarted before this was confirmed, and its stdin content was lost.",
+  const settle = (message: string) => {
+    moveTo(EXECUTION_LIFECYCLE, record, "failed");
+    record.finishedAt = Date.now();
+    record.result = failedResult(message);
+  };
+  recoverInterrupted(EXECUTION_LIFECYCLE, record, () =>
+    settle("The backend restarted while this was running - the outcome is unknown."),
   );
+  if (record.status === "pending_confirmation" && STDIN_MARKER.test(record.resolvedCommand)) {
+    settle("The backend restarted before this was confirmed, and its stdin content was lost.");
+  }
   return record;
 }
 
@@ -179,7 +181,7 @@ function evictPendingStdin(): void {
     pendingStdin.delete(id);
     const record = executions.get(id);
     if (record?.status !== "pending_confirmation") continue;
-    record.status = "failed";
+    moveTo(EXECUTION_LIFECYCLE, record, "failed");
     record.finishedAt = Date.now();
     record.result = failedResult(
       "Dropped while waiting for approval: more write_file content was waiting than 8Rack keeps in memory " +
@@ -213,7 +215,7 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
   pendingStdin.delete(record.id);
   const lostContent = content === undefined && STDIN_MARKER.test(record.resolvedCommand);
 
-  record.status = "running";
+  moveTo(EXECUTION_LIFECYCLE, record, "running");
   record.startedAt = Date.now();
   void persistExecutions(record.missionId).catch((err) => console.error("[tools] persist failed:", err));
 
@@ -251,7 +253,7 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
   // findingsManager.ts#ingestExecution and parsers/index.ts.
   record.finishedAt = Date.now();
   record.result = result;
-  record.status = result.cancelled ? "cancelled" : result.success ? "completed" : "failed";
+  moveTo(EXECUTION_LIFECYCLE, record, result.cancelled ? "cancelled" : result.success ? "completed" : "failed");
 
   console.log(
     `[tools] ${record.status}: ${loggable(record.resolvedCommand)} (exit ${result.exitCode}, ${result.executionTimeMs}ms)`,
@@ -443,7 +445,7 @@ export function rejectExecution(id: string): ExecutionRecord {
     throw new InvalidToolArgumentsError(`Execution "${id}" is not pending confirmation (status: ${record.status})`);
   }
   pendingStdin.delete(id);
-  record.status = "rejected";
+  moveTo(EXECUTION_LIFECYCLE, record, "rejected");
   record.finishedAt = Date.now();
   // Fire-and-forget: rejectExecution stays synchronous (its route calls it inline), and a local
   // JSON write lagging by a tick is harmless here - see persistExecutions/DEVELOPMENT.md.

@@ -2075,6 +2075,29 @@ describe("cancelTask", () => {
     expect(mockRequestExecution).not.toHaveBeenCalled();
   });
 
+  it("stays cancelled when the aborted generation fails with some other error", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const generationStarted = new Promise<void>((resolveStarted) => {
+      mockStreamAgentChat.mockImplementation(async function* (_req, signal) {
+        resolveStarted();
+        // The connection to Ollama drops as the abort lands, so the error isn't a RequestCancelledError.
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("fetch failed")));
+        });
+        yield undefined as never;
+      });
+    });
+
+    const taskPromise = createTask("test-agent", "objective", "proj-cancel-race-other-error");
+    await generationStarted;
+    const [inFlightTask] = listTasks("proj-cancel-race-other-error");
+    cancelTask(inFlightTask.id);
+    const settled = await taskPromise;
+
+    expect(settled.status).toBe("cancelled");
+    expect(settled.error).toBeUndefined();
+  });
+
   it("blocks a tool execution if the task was cancelled in the gap between the reply and requestExecution", async () => {
     // There's no await between streamAgentChat resolving and requestExecution being called for a
     // plain tool request, so the only way to land a cancel in that exact window is to trigger it

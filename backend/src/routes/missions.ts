@@ -10,6 +10,7 @@ import { MissionNotFoundError } from "../services/errors.js";
 import { MISSION_STATUSES } from "../types/mission.js";
 import type { MissionStatus } from "../types/mission.js";
 import type { MissionStreamEvent } from "../types/missionRun.js";
+import { startNdjson } from "./streamUtils.js";
 
 export const missionsRouter = Router();
 
@@ -251,12 +252,10 @@ missionsRouter.get("/:id/events", async (req, res, next) => {
     next(err);
     return;
   }
-  res.setHeader("Content-Type", "application/x-ndjson");
-  res.setHeader("Cache-Control", "no-cache");
-  res.setHeader("X-Accel-Buffering", "no");
+  const writeLine = startNdjson(res);
   res.flushHeaders();
 
-  const write = (event: MissionStreamEvent) => res.write(`${JSON.stringify(event)}\n`);
+  const write: (event: MissionStreamEvent) => void = writeLine;
   const run = getRunState(missionId);
   write({ type: "run_state", run });
   // Model output printed before this client connected (a page reload mid-run) - sent once, marked so

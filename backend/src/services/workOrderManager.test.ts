@@ -408,6 +408,29 @@ describe("work order lifecycle races", () => {
     expect(getWorkOrder(wo.id)?.status).toBe("cancelled");
   });
 
+  it("stays cancelled when its task finishes as completed after the cancel", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const wo = await createWorkOrder(randomUUID(), { agentId: "a", objective: "o" });
+    let finish: (task: OrchestratorTask) => void = () => {};
+    const inFlight = fixtureTask({ status: "running" });
+    mockCreateTask.mockImplementationOnce((...args) => {
+      args[6]?.(inFlight);
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+
+    const run = startWorkOrder(wo.id);
+    await vi.waitFor(() => expect(mockCreateTask).toHaveBeenCalled());
+    cancelWorkOrder(wo.id);
+    // The last reply had already streamed in: the task ends completed, not cancelled.
+    finish({ ...inFlight, status: "completed" });
+    await run;
+
+    expect(getWorkOrder(wo.id)?.status).toBe("cancelled");
+    expect(listActivity(getWorkOrder(wo.id)!.missionId).map((e) => e.type)).not.toContain("work_order_completed");
+  });
+
   it("refuses to cancel an order that already finished", async () => {
     const wo = await createWorkOrder(randomUUID(), { agentId: "a", objective: "o" });
     mockCreateTask.mockResolvedValueOnce(fixtureTask({ status: "completed" }));
