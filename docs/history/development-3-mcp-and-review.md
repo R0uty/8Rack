@@ -1568,3 +1568,23 @@ Tests: backend 820, tool server 58.
   - The route-test harness sends a fixed test token.
 
 Tests: backend 832, frontend 290, tool server 60.
+
+## Security audit L1/L2: npm advisories, reports that load nothing (2026-12-05)
+
+- **L1.** `npm audit fix` cleared the backend. Its server-side advisories were body-parser, qs and
+  proxy-addr, all reachable only from loopback.
+  - On the frontend, two moderate advisories were left. Both came from `@tailwindcss/typography`
+    0.5.20, which pins `postcss-selector-parser` 6.0.10.
+  - `npm audit fix --force` offered to *downgrade* typography to 0.5.4. Instead, an `overrides` entry
+    in `frontend/package.json` lifts the parser to ^6.1.6, the same major version.
+  - Both workspaces now show 0 vulnerabilities, and the build still emits the `.prose` styles.
+  - npm blocked esbuild's postinstall script (allowScripts). tsx still runs on the platform binary
+    from the optional dependency.
+- **L2.** A downloaded report kept `![x](https://attacker/...)` from agent prose. The app renders
+  images as links, but a bug-bounty platform or another Markdown viewer loads them.
+  - `neutralizeRemoteContent` is now the last step of `assembleMarkdown`.
+  - Outside fenced and inline code, images become `[image: alt](url)` links, and raw HTML tags are
+    escaped. Autolinks stay.
+  - It covers finding titles and descriptions too: `create_finding` text comes from an agent as well.
+
+Tests: backend 836.

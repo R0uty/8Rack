@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectEvidence, isBackedByRun, renderFindingSection, sanitizeNarrative } from "./reportEvidence.js";
+import { collectEvidence, isBackedByRun, neutralizeRemoteContent, renderFindingSection, sanitizeNarrative } from "./reportEvidence.js";
 import type { EvidenceItem, Finding } from "../types/finding.js";
 import type { ExecutionRecord } from "../types/execution.js";
 
@@ -162,5 +162,28 @@ describe("sanitizeNarrative", () => {
 
   it("demotes top-level headings", () => {
     expect(sanitizeNarrative("## Injected\nBody.")).toBe("### Injected\nBody.");
+  });
+});
+
+describe("neutralizeRemoteContent", () => {
+  it("turns images into links, so nothing loads when the report is opened elsewhere", () => {
+    expect(neutralizeRemoteContent("See ![proof](https://evil.gg/?leak=1) here.")).toBe("See [image: proof](https://evil.gg/?leak=1) here.");
+    expect(neutralizeRemoteContent("![](https://evil.gg/x)")).toBe("[image](https://evil.gg/x)");
+    expect(neutralizeRemoteContent("![a][ref]\n\n[ref]: https://evil.gg/x")).toBe("[image: a][ref]\n\n[ref]: https://evil.gg/x");
+  });
+
+  it("escapes raw HTML tags but keeps autolinks", () => {
+    expect(neutralizeRemoteContent('Hi <img src="https://evil.gg/p.png"> and <iframe src=x></iframe>')).toBe(
+      'Hi &lt;img src="https://evil.gg/p.png"> and &lt;iframe src=x>&lt;/iframe>',
+    );
+    expect(neutralizeRemoteContent("See <https://example.com/a> or a < b.")).toBe("See <https://example.com/a> or a < b.");
+  });
+
+  it("leaves recorded output in code fences and inline code exactly as it was", () => {
+    const fenced = "```\n<img src=x> ![a](https://evil.gg/)\n```";
+    expect(neutralizeRemoteContent(`Before\n${fenced}\nAfter ![b](u)`)).toBe(`Before\n${fenced}\nAfter [image: b](u)`);
+    expect(neutralizeRemoteContent("Run `<img src=x>` then ![c](u)")).toBe("Run `<img src=x>` then [image: c](u)");
+    const tilde = "~~~text\n![a](https://evil.gg/)\n~~~";
+    expect(neutralizeRemoteContent(tilde)).toBe(tilde);
   });
 });
