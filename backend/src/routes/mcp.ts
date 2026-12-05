@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { listServers, refreshServers, setMcpToolEnabled } from "../services/mcpClient.js";
+import { listServers, refreshServers, setMcpToolApproval, setMcpToolEnabled } from "../services/mcpClient.js";
 
 export const mcpRouter = Router();
 
@@ -17,16 +17,20 @@ mcpRouter.post("/servers/refresh", async (_req, res, next) => {
   }
 });
 
-/** The enable switch - a discovered MCP tool starts disabled and no agent sees it until a human turns
- * it on here. Persisted. `:id` is the "<server>.<tool>" catalog id. Returns the updated server list. */
+/** The enable and approval switches. A discovered MCP tool starts disabled and no agent sees it until a
+ * human turns it on here; `requiresApproval: false` lets agents run it without asking (scope is still
+ * checked). Both persisted. `:id` is the "<server>.<tool>" catalog id. Body: `{"enabled"?: boolean,
+ * "requiresApproval"?: boolean}`, at least one. Returns the updated server list. */
 mcpRouter.patch("/tools/:id", async (req, res, next) => {
-  const { enabled } = req.body as { enabled?: unknown };
-  if (typeof enabled !== "boolean") {
-    res.status(400).json({ error: 'Request must be {"enabled": boolean}', code: "INVALID_REQUEST" });
+  const { enabled, requiresApproval } = (req.body ?? {}) as { enabled?: unknown; requiresApproval?: unknown };
+  const valid = (v: unknown) => v === undefined || typeof v === "boolean";
+  if ((enabled === undefined && requiresApproval === undefined) || !valid(enabled) || !valid(requiresApproval)) {
+    res.status(400).json({ error: 'Request must be {"enabled"?: boolean, "requiresApproval"?: boolean}', code: "INVALID_REQUEST" });
     return;
   }
   try {
-    await setMcpToolEnabled(req.params.id, enabled);
+    if (typeof enabled === "boolean") await setMcpToolEnabled(req.params.id, enabled);
+    if (typeof requiresApproval === "boolean") await setMcpToolApproval(req.params.id, requiresApproval);
     res.json({ servers: listServers() });
   } catch (err) {
     next(err);

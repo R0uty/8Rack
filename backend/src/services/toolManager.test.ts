@@ -816,6 +816,7 @@ describe("MCP tool executions", () => {
     toolName: "nmap",
     description: "Network scanner on the scanning host.",
     enabled: true,
+    requiresApproval: true,
     ...overrides,
   });
 
@@ -863,6 +864,18 @@ describe("MCP tool executions", () => {
     expect(done.status).toBe("completed");
     expect(done.result?.stdout).toBe("22/tcp open ssh");
     expect(done.result?.success).toBe(true);
+  });
+
+  it("refuses to run without asking when the confirm-time scope check only warns", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool());
+    mockGetMission.mockResolvedValueOnce({ id: "proj-mcp", name: "M", notes: "", createdAt: 0 });
+    const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], missionId: "proj-mcp" });
+    mockGetMission.mockResolvedValueOnce(undefined); // the mission can't be loaded at confirm time
+
+    await expect(confirmExecution(pending.id, undefined, undefined, { refuseScopeWarning: true })).rejects.toThrow(/scope/i);
+
+    expect(mockCallMcpTool).not.toHaveBeenCalled();
+    expect(getExecution(pending.id)?.status).toBe("pending_confirmation");
   });
 
   it("settles as failed when the server call throws", async () => {

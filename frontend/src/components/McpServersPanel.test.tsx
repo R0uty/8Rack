@@ -10,12 +10,13 @@ vi.mock("../hooks/useMcpServers", () => ({ useMcpServers: vi.fn() }));
 function setup(servers: McpServerStatus[] | null, overrides: Partial<ReturnType<typeof useMcpServers>> = {}) {
   const check = vi.fn();
   const toggleTool = vi.fn();
-  vi.mocked(useMcpServers).mockReturnValue({ servers, loading: false, checking: false, error: null, check, toggleTool, ...overrides });
-  return { check, toggleTool };
+  const toggleApproval = vi.fn();
+  vi.mocked(useMcpServers).mockReturnValue({ servers, loading: false, checking: false, error: null, check, toggleTool, toggleApproval, ...overrides });
+  return { check, toggleTool, toggleApproval };
 }
 
 function tool(overrides: Partial<McpToolInfo> = {}): McpToolInfo {
-  return { id: "tools.nmap", name: "nmap", description: "Port scanner", enabled: false, ...overrides };
+  return { id: "tools.nmap", name: "nmap", description: "Port scanner", enabled: false, requiresApproval: true, ...overrides };
 }
 
 function server(overrides: Partial<McpServerStatus> = {}): McpServerStatus {
@@ -44,7 +45,8 @@ describe("McpServersPanel", () => {
     expect(screen.getByText("nmap")).toBeInTheDocument();
     expect(screen.getByText(/Port scanner/)).toBeInTheDocument();
     expect(screen.getByText(/2 tools · 1 not listed/)).toBeInTheDocument();
-    expect(screen.getByText(/still needs human approval and stays within mission scope/)).toBeInTheDocument();
+    expect(screen.getByText(/marked "asks first" wait for your approval/)).toBeInTheDocument();
+    expect(screen.getByText(/Every run stays within mission scope/)).toBeInTheDocument();
     expect(screen.getAllByText("disabled")).toHaveLength(2);
     expect(screen.queryByText("knowledge base")).not.toBeInTheDocument();
   });
@@ -106,5 +108,34 @@ describe("McpServersPanel", () => {
     setup([server({ state: "checking", checkedAt: null })], { checking: true });
     render(<McpServersPanel />);
     expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+  });
+
+  it("shows whether each enabled tool asks first", () => {
+    setup([server({ tools: [tool({ enabled: true }), tool({ id: "tools.dig", name: "dig", enabled: true, requiresApproval: false })] })]);
+    render(<McpServersPanel />);
+
+    expect(screen.getByText("asks first")).toBeInTheDocument();
+    expect(screen.getByText("runs without asking")).toBeInTheDocument();
+  });
+
+  it("switches a tool between asking first and running without asking", async () => {
+    const { toggleApproval } = setup([
+      server({ tools: [tool({ enabled: true }), tool({ id: "tools.dig", name: "dig", enabled: true, requiresApproval: false })] }),
+    ]);
+    render(<McpServersPanel />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Run nmap without asking" }));
+    await user.click(screen.getByRole("button", { name: "Ask before running dig" }));
+
+    expect(toggleApproval).toHaveBeenCalledWith("tools.nmap", false);
+    expect(toggleApproval).toHaveBeenCalledWith("tools.dig", true);
+  });
+
+  it("gives the knowledge-base server's tools no approval switch", () => {
+    setup([server({ id: "rag", knowledgeBase: true, tools: [tool({ id: "rag.search", name: "search", enabled: true })] })]);
+    render(<McpServersPanel />);
+    expect(screen.queryByRole("button", { name: /without asking|Ask before running/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("asks first")).not.toBeInTheDocument();
   });
 });

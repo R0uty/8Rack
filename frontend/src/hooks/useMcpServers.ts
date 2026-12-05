@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { fetchMcpServers, refreshMcpServers, setMcpToolEnabled } from "../services/mcpApi";
+import { fetchMcpServers, refreshMcpServers, setMcpToolApproval, setMcpToolEnabled } from "../services/mcpApi";
 import type { McpServerStatus } from "../types/mcp";
 
 export function useMcpServers() {
@@ -28,6 +28,11 @@ export function useMcpServers() {
     setServers(await setMcpToolEnabled(id, enabled));
   }, []);
 
+  /** Sets whether a tool asks before running; same error handling as toggleTool. */
+  const toggleApproval = useCallback(async (id: string, requiresApproval: boolean) => {
+    setServers(await setMcpToolApproval(id, requiresApproval));
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -49,5 +54,5 @@ export function useMcpServers() {
     };
   }, [check]);
 
-  return { servers, loading, checking, error, check, toggleTool };
+  return { servers, loading, checking, error, check, toggleTool, toggleApproval };
 }

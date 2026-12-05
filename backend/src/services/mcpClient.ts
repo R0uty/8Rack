@@ -158,6 +158,7 @@ function acceptedTools(serverId: string, offered: OfferedTool[]): McpToolInfo[] 
       name: tool.name,
       description: truncate((tool.description ?? "").trim(), MAX_DESCRIPTION_CHARS),
       enabled: false,
+      requiresApproval: true,
       ...(typeof installed === "boolean" ? { installed } : {}),
     });
   }
@@ -310,6 +311,8 @@ export interface McpTool {
   toolName: string;
   description: string;
   enabled: boolean;
+  /** Whether a human approves each run first (see McpToolInfo.requiresApproval). */
+  requiresApproval: boolean;
   /** False when the scanning host says the executable isn't installed (see McpToolInfo.installed). */
   installed?: boolean;
 }
@@ -325,18 +328,36 @@ export interface McpCallResult {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-/** Enable/disable state per qualified tool id - global (not mission-scoped), one small file, mirroring
- * toolManager.ts's Tool Registry overrides. */
+/** The enable and approval switches per qualified tool id - global (not mission-scoped), one small
+ * file: `{"<id>": {"enabled": true, "requiresApproval": false}}`. An older file holds a plain boolean
+ * per id (the enable switch alone); it still loads. */
 const TOOL_OVERRIDES_FILE = path.resolve(__dirname, "../../data/mcp/tool-overrides.json");
 
-/** The persisted enable flags, keyed by qualified id. Survives refreshes and restarts, and outlives a
- * server being briefly offline (its tools leave the registry below, but their saved flag stays). */
-const enabledOverrides = new Map<string, boolean>();
+/** Tools that run without a human's approval unless a human says otherwise, by their name on the
+ * server: passive lookups and read-only workspace tools. Every other tool asks first by default. */
+export const NO_APPROVAL_BY_DEFAULT: ReadonlySet<string> = new Set([
+  "dig", "whois", "nslookup", "subfinder", "dnsx", "gau", "waybackurls", "httpx", "whatweb", "wafw00f", "sslscan",
+  "http_request", "read_file", "list_directory", "search_files", "grep",
+]);
+
+interface ToolOverride {
+  enabled?: boolean;
+  requiresApproval?: boolean;
+}
+
+/** The persisted switches, keyed by qualified id. Survive refreshes and restarts, and outlive a server
+ * being briefly offline (its tools leave the registry below, but their saved switches stay). */
+const toolOverrides = new Map<string, ToolOverride>();
+
+function requiresApprovalFor(id: string, toolName: string): boolean {
+  return toolOverrides.get(id)?.requiresApproval ?? !NO_APPROVAL_BY_DEFAULT.has(toolName);
+}
 /** The tools callable right now: only those from currently-online servers, rebuilt on every refresh. */
 const mcpTools = new Map<string, McpTool>();
 
-/** Rebuilds `mcpTools` from the latest statuses and stamps each status tool's `enabled` flag from the
- * persisted overrides (default disabled). Only online servers contribute callable tools. */
+/** Rebuilds `mcpTools` from the latest statuses and stamps each status tool's `enabled` and
+ * `requiresApproval` from the persisted overrides (default disabled; approval as NO_APPROVAL_BY_DEFAULT
+ * says). Only online servers contribute callable tools. */
 function rebuildToolRegistry(statuses: McpServerStatus[]): void {
   mcpTools.clear();
   for (const status of statuses) {
@@ -344,14 +365,18 @@ function rebuildToolRegistry(statuses: McpServerStatus[]): void {
     // as argv-style agent tools, so they never join the callable registry (and never get a switch).
     if (status.state !== "online" || status.knowledgeBase) continue;
     for (const tool of status.tools) {
-      const enabled = enabledOverrides.get(tool.id) ?? false;
-      tool.enabled = enabled; // the UI reads this straight off the status
+      const enabled = toolOverrides.get(tool.id)?.enabled ?? false;
+      const requiresApproval = requiresApprovalFor(tool.id, tool.name);
+      // The UI reads these straight off the status.
+      tool.enabled = enabled;
+      tool.requiresApproval = requiresApproval;
       mcpTools.set(tool.id, {
         id: tool.id,
         serverId: status.id,
         toolName: tool.name,
         description: tool.description,
         enabled,
+        requiresApproval,
         ...(tool.installed !== undefined ? { installed: tool.installed } : {}),
       });
     }
@@ -359,13 +384,13 @@ function rebuildToolRegistry(statuses: McpServerStatus[]): void {
 }
 
 async function persistToolOverrides(): Promise<void> {
-  const overrides: Record<string, boolean> = {};
-  for (const [id, enabled] of enabledOverrides) overrides[id] = enabled;
+  const overrides: Record<string, ToolOverride> = {};
+  for (const [id, override] of toolOverrides) overrides[id] = override;
   await mkdir(path.dirname(TOOL_OVERRIDES_FILE), { recursive: true });
   await writeFile(TOOL_OVERRIDES_FILE, `${JSON.stringify(overrides, null, 2)}\n`, "utf-8");
 }
 
-/** Loads saved enable/disable overrides. Call once at startup, before the first refresh, so the first
+/** Loads the saved switches. Call once at startup, before the first refresh, so the first
  * registry rebuild already reflects them. Missing file or malformed JSON are treated as "no overrides". */
 export async function loadMcpToolOverridesFromDisk(): Promise<void> {
   let raw: string;
@@ -382,9 +407,22 @@ export async function loadMcpToolOverridesFromDisk(): Promise<void> {
     return;
   }
   if (!overrides || typeof overrides !== "object") return;
-  for (const [id, enabled] of Object.entries(overrides as Record<string, unknown>)) {
-    if (typeof enabled === "boolean") enabledOverrides.set(id, enabled);
+  for (const [id, value] of Object.entries(overrides as Record<string, unknown>)) {
+    if (typeof value === "boolean") {
+      toolOverrides.set(id, { enabled: value });
+    } else if (value && typeof value === "object") {
+      const { enabled, requiresApproval } = value as Record<string, unknown>;
+      toolOverrides.set(id, {
+        ...(typeof enabled === "boolean" ? { enabled } : {}),
+        ...(typeof requiresApproval === "boolean" ? { requiresApproval } : {}),
+      });
+    }
   }
+}
+
+/** For tests: forget the loaded switches, as a restart would. */
+export function resetMcpToolOverridesForTests(): void {
+  toolOverrides.clear();
 }
 
 /** Every currently-callable MCP tool (from online servers), sorted by id. */
@@ -402,10 +440,24 @@ export function getMcpTool(id: string): McpTool | undefined {
 export async function setMcpToolEnabled(id: string, enabled: boolean): Promise<McpTool> {
   const tool = mcpTools.get(id);
   if (!tool) throw new ExecToolNotFoundError(id);
-  enabledOverrides.set(id, enabled);
+  toolOverrides.set(id, { ...toolOverrides.get(id), enabled });
   tool.enabled = enabled;
   const statusTool = lastStatuses?.flatMap((s) => s.tools).find((t) => t.id === id);
   if (statusTool) statusTool.enabled = enabled;
+  await persistToolOverrides();
+  return tool;
+}
+
+/** Sets whether a human approves each run of a tool first. Persisted and reflected like the enable
+ * switch. With it off, the Orchestrator confirms the run itself (orchestrator.ts); scope is still
+ * checked at request and at confirm time. */
+export async function setMcpToolApproval(id: string, requiresApproval: boolean): Promise<McpTool> {
+  const tool = mcpTools.get(id);
+  if (!tool) throw new ExecToolNotFoundError(id);
+  toolOverrides.set(id, { ...toolOverrides.get(id), requiresApproval });
+  tool.requiresApproval = requiresApproval;
+  const statusTool = lastStatuses?.flatMap((s) => s.tools).find((t) => t.id === id);
+  if (statusTool) statusTool.requiresApproval = requiresApproval;
   await persistToolOverrides();
   return tool;
 }

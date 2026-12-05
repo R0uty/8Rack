@@ -10,8 +10,11 @@ import {
   getMcpTool,
   listMcpTools,
   listServers,
+  loadMcpToolOverridesFromDisk,
   parseServerConfig,
   refreshServers,
+  resetMcpToolOverridesForTests,
+  setMcpToolApproval,
   setMcpToolEnabled,
   tokenVariable,
 } from "./mcpClient.js";
@@ -162,8 +165,8 @@ describe("refreshServers", () => {
 
     expect(status).toMatchObject({ id: "tools", state: "online", skippedTools: 0 });
     expect(status.tools).toEqual([
-      { id: "tools.nmap", name: "nmap", description: "Port scanner", enabled: false },
-      { id: "tools.httpx", name: "httpx", description: "", enabled: false },
+      { id: "tools.nmap", name: "nmap", description: "Port scanner", enabled: false, requiresApproval: true },
+      { id: "tools.httpx", name: "httpx", description: "", enabled: false, requiresApproval: false },
     ]);
     expect(status.checkedAt).toEqual(expect.any(Number));
     expect(listServers()).toEqual([status]);
@@ -285,7 +288,51 @@ describe("the enable switch and calling tools", () => {
     expect(getMcpTool("tools.nmap")?.enabled).toBe(true);
     expect(listServers()[0].tools.find((t) => t.id === "tools.nmap")?.enabled).toBe(true);
     // Persisted so the choice survives a restart.
-    expect([...fsState.files.values()].join("")).toContain('"tools.nmap": true');
+    expect(JSON.parse([...fsState.files.values()][0])["tools.nmap"]).toMatchObject({ enabled: true });
+  });
+
+  it("defaults passive recon tools to running without approval", async () => {
+    const server = await startServer([{ name: "dig" }, { name: "nmap" }]);
+    await discover(server);
+
+    expect(getMcpTool("tools.dig")?.requiresApproval).toBe(false);
+    expect(getMcpTool("tools.nmap")?.requiresApproval).toBe(true);
+    expect(listServers()[0].tools.map((t) => [t.name, t.requiresApproval])).toEqual([
+      ["dig", false],
+      ["nmap", true],
+    ]);
+  });
+
+  it("saves the approval switch and keeps it across a reload", async () => {
+    const server = await startServer([{ name: "nmap" }]);
+    await discover(server);
+    await setMcpToolEnabled("tools.nmap", true);
+    await setMcpToolApproval("tools.nmap", false);
+    expect(listServers()[0].tools[0].requiresApproval).toBe(false);
+
+    resetMcpToolOverridesForTests();
+    await loadMcpToolOverridesFromDisk();
+    await refreshServers();
+
+    expect(getMcpTool("tools.nmap")).toMatchObject({ enabled: true, requiresApproval: false });
+  });
+
+  it("reads the old overrides format", async () => {
+    const server = await startServer([{ name: "nmap" }]);
+    await discover(server);
+    await setMcpToolEnabled("tools.nmap", false); // writes the file, so its path is known
+    const [file] = [...fsState.files.keys()];
+    fsState.files.set(file, JSON.stringify({ "tools.nmap": true }));
+
+    resetMcpToolOverridesForTests();
+    await loadMcpToolOverridesFromDisk();
+    await refreshServers();
+
+    expect(getMcpTool("tools.nmap")).toMatchObject({ enabled: true, requiresApproval: true });
+  });
+
+  it("refuses to set approval on a tool no online server offers", async () => {
+    await expect(setMcpToolApproval("tools.nope", false)).rejects.toThrow(ExecToolNotFoundError);
   });
 
   it("keeps a tool's enabled flag across a re-check", async () => {
