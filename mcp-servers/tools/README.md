@@ -1,12 +1,13 @@
 # 8Rack tools MCP server
 
-8Rack's recon/scanning tools as an MCP server: it runs a fixed catalog of CLI tools (see "What it
-runs" below) over streamable HTTP and returns raw stdout, stderr and
-exit code - the shape 8Rack's parsers expect. It runs on the scanning host, so scans come from that
-host's address, not the machine running 8Rack.
+Every tool 8Rack runs, as an MCP server: a fixed catalog of CLI tools (see "What it runs" below) over
+streamable HTTP, returning raw stdout, stderr and exit code - the shape 8Rack's parsers expect. 8Rack
+has no local executor, so without this server no tool runs. It runs on the scanning host, so scans
+come from that host's address, not the machine running 8Rack.
 
-**8Rack keeps every decision.** The model asks, a human approves, scope is checked (at request and
-confirm time), and only then does 8Rack call this server. The server can't tell an approved request
+**8Rack keeps every decision.** The model asks, a human approves (unless that tool's approval switch
+is off in Tools → MCP servers; passive lookups start off), scope is checked (at request and confirm
+time), and only then does 8Rack call this server. The server can't tell an approved request
 from an unapproved one - it trusts the bearer token. Treat that token like a credential for the
 scanning host: anyone holding it can run scans. See "Decided: HTTP to a separate scanning host" in the
 repo's `DEVELOPMENT.md`.

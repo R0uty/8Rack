@@ -8,12 +8,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 [Ollama](https://ollama.com) instance. An authorized engagement is modeled as a **Mission** (scope,
 out-of-scope, rules of engagement) that runs through a factory pipeline - Scope → Recon → Asset
 Discovery → Enumeration → Analysis → Vulnerability Discovery → Validation → Evidence → Report →
-Human Review - driven by purpose-built agents, real tool execution gated behind human confirmation (per tool, switchable for MCP tools),
+Human Review - driven by purpose-built agents, real tool execution on a scanning host gated behind human confirmation (switchable per tool),
 and a Factory Director that reads a mission's scope/assets/findings and advances that pipeline on
 its own between approvals. Two main workspaces, no shared root `package.json`: `backend/` (Express +
 TypeScript, ESM) and `frontend/` (React + TypeScript + Vite), plus `mcp-servers/rag/` and
-`mcp-servers/tools/` - optional Python MCP servers for the knowledge base and for running recon tools on
-a scanning host, each with its own venv and tests (`.venv/bin/python -m pytest`; see
+`mcp-servers/tools/` - Python MCP servers for the knowledge base (optional) and for running every tool on
+a scanning host (required for any tool run - there is no local executor), each with its own venv and tests (`.venv/bin/python -m pytest`; see
 its README). No accounts, no external database, no cloud storage - everything is local by design.
 
 Read `DEVELOPMENT.md` before making non-trivial changes. It describes how the system works now and why
@@ -85,17 +85,16 @@ backend/src/
 │                       an HTTP status + JSON body; every route's catch/next(err) funnels here.
 │                       hostCheck/originCheck block DNS rebinding and cross-site POSTs (no auth on
 │                       this app); requireMission 404s writes to a mission that doesn't exist
-├── types/              domain types - Agent, OllamaModel, ChatRequest/ChatResponseChunk, ExecTool,
+├── types/              domain types - Agent, OllamaModel, ChatRequest/ChatResponseChunk, ExecutionRecord,
 │                       Finding, Mission, Asset, WorkOrder, MissionEvent, ScanProfile/ScanRun,
 │                       Report, RagSearchResult. Enum vocabularies are `as const` arrays here
 │                       (FINDING_TYPES, ASSET_STATUSES, MISSION_STATUSES, ...) with the type derived
 │                       from them - validate against those, don't copy the list. The frontend
 │                       mirrors them; frontend/src/types/backendMirror.test.ts catches drift
 ├── extensions/         scannerRegistry.ts (holds the built-in Scan Profiles)
-├── tools/exec/builtins.ts   the ~20 built-in ExecTools (nmap, ffuf, nuclei, httpx, bash, python,
-│                       filesystem ops, ...) - every one requires human confirmation before running
-├── scanners/builtins.ts     the 4 built-in Scan Profiles (fixed chains of ExecTool steps - Quick
-│                       Recon, Subdomain Discovery, Web App Scan, Full Port Scan)
+├── scanners/builtins.ts     the 4 built-in Scan Profiles (fixed chains of tool-server tools, named by
+│                       their name on the server - Quick Recon, Subdomain Discovery, Web App Scan,
+│                       Full Port Scan)
 └── parsers/            one parser per recon tool (nmap/httpx/ffuf/katana/nuclei/subfinder/dig/
                         whois), turning raw tool output into structured Findings
 ```
@@ -106,7 +105,7 @@ Key files under `backend/src/services/`:
 | --- | --- |
 | `ollama.ts` | The only place that talks to Ollama's REST API - chat streaming, embeddings, native tool-calling (`streamChatWithTools`) |
 | `agentManager.ts` / `chatService.ts` | Loads `backend/data/agents/*.json`, assembles a chat request from an agent's config. `agentManager.ts` caches the list after first load - a direct file edit needs `POST /api/agents/reload` (or a create/update/delete through the API) to take effect, it is *not* re-read on every request |
-| `toolManager.ts` / `toolExecutor.ts` | Human-confirmation-gated OS process execution (or an MCP tool call, `runMcpRecord`), workspace-sandboxed, per-mission execution history |
+| `toolManager.ts` | Human-confirmation-gated tool runs on the tool server (`runMcpRecord`), scope-checked, per-mission execution history. The tools themselves are listed and switched in `mcpClient.ts` |
 | `orchestrator.ts` | The autonomous tool-calling loop. Every Work Order runs on it underneath; its HTTP routes are read-only (tasks are started, guided and cancelled through their work order). Persists a task after every step |
 | `contextBudget.ts` | Fits what each agent call sends into `num_ctx`: shortens older tool results (oldest first) when the transcript would overflow, calibrated from Ollama's `prompt_eval_count`. Used by `chatService.ts` |
 | `missionManager.ts` / `missionStore.ts` | The mission-scoping primitive everything else below is keyed on - see "Missions" below |
@@ -141,7 +140,7 @@ frontend/src/
 ├── components/         One top-level component per nav view - FactoryDashboard (+FactoryPipeline/
 │                        NeedsYouQueue/SetupChecklist), AssetsView, WorkOrdersView, FindingsView (+FindingDetails/
 │                        FindingsTable), ReportsView, AgentsView, ToolsView (tabs: ScannerPanel/
-│                        ExecutionHistoryPanel/ToolRegistry/KnowledgeBasePanel). MissionSwitcher +
+│                        ExecutionHistoryPanel/KnowledgeBasePanel/McpServersPanel). MissionSwitcher +
 │                        MissionEditor are the only mission picker/editor. components/layout/
 │                        (AppShell, Sidebar, TopBar) and components/ui/ (GlassPanel, Button, Sheet,
 │                        StatusPill, Notice, EmptyState, ...) are the shared primitives every view is
@@ -189,7 +188,7 @@ systemPrompt, description, optional `execTools[]`). Editing a file directly does
 take effect until `POST /api/agents/reload` is hit (or the file is saved through
 `AgentEditor.tsx`, which calls create/update, both of which reload internally) - `agentManager.ts`
 caches the loaded list after first read, it is not re-read fresh on every request.
-`Agent.execTools?: string[]` is an allowlist into the Tool Execution Framework's ExecTools, enforced
+`Agent.execTools?: string[]` is an allowlist of tool-server tool ids (`tools.nmap`), enforced
 in `orchestrator.ts` both in the tools preamble shown to the model and again at request time. Agents are created and edited from
 the Agents view - there is no chat-session concept any more for an agent selection to open instead.
 
@@ -197,15 +196,14 @@ the Agents view - there is no chat-session concept any more for an agent selecti
 
 Agents call tools through one mechanism: the Orchestrator's plain-text tool-request convention
 (`services/orchestrator.ts#buildToolsPreamble`/`parseToolRequest`, `Agent.execTools`). The model
-writes `{"tool": "...", "arguments": [...]}` in its reply; the Orchestrator parses it and drives the
-Tool Execution Framework (`toolManager.ts`'s ~20 ExecTools, each behind human approval) *and* the
-pseudo-tools that record structured data instead of executing anything (`create_finding`,
-`upsert_asset`, `validate_finding` - no confirmation, for exactly that reason). A reply with several
-calls runs them in order (`OrchestratorTask.queuedToolCalls`). Enabled MCP tools are listed and requested the
-same way, by their `<server>.<tool>` id, and run on the tool server through the same scope
-checks (`toolManager.ts#runMcpRecord`). An MCP tool whose approval switch is off (Tools → MCP servers;
-passive lookups default to off) runs without a human approving it - see "Safety model" in
-`DEVELOPMENT.md`. An exact repeat of a request the human
+writes `{"tool": "...", "arguments": [...]}` in its reply; the Orchestrator parses it and drives
+real tools - the enabled tools on the tool server (`mcp-servers/tools/`), by their `<server>.<tool>` id,
+run through `toolManager.ts`'s approval and scope checks - *and* the pseudo-tools that record
+structured data instead of executing anything (`create_finding`, `upsert_asset`, `validate_finding` -
+no confirmation, for exactly that reason). A reply with several calls runs them in order
+(`OrchestratorTask.queuedToolCalls`). A tool whose approval switch is off (Tools → MCP servers; passive
+lookups default to off) runs without a human approving it - see "Safety model" in `DEVELOPMENT.md`.
+The local tool executor (spawning processes on this machine) was removed on 2026-12-05. An exact repeat of a request the human
 rejected is refused without a new approval; a second repeat pauses the task for a note.
 
 Ollama's native `tool_calls` path (`streamChatWithTools`, `extensions/toolRegistry.ts`,

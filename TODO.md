@@ -29,8 +29,11 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
       enforced. The editor warns on each such line. Seen live: with rules naming one port, recon scanned
       the top 1000.
 - [ ] **Retry and guidance get a 409 while a run is going**, instead of queueing behind it.
-- [ ] **Tool output printed before a page reload isn't replayed.** Keep a server-side tail per running
-      execution and send it when a client connects.
+- [ ] **Model output printed before a page reload isn't replayed.** Keep a server-side tail per
+      running work order and send it when a client connects.
+- [ ] **Cancelling a work order leaves its pending tool request in the Needs-you queue** (seen
+      2026-12-05: a cancelled order's `nmap` stayed `pending_confirmation` until rejected by hand).
+      `cancelTask` cancels a running run but doesn't reject a pending one.
 - [ ] **Abandoned `pending_confirmation` executions keep their stdin in memory**
       (`toolManager.ts#pendingStdin`) until the mission is deleted or the backend restarts. A large
       `write_file` payload stays resident.
@@ -44,7 +47,7 @@ These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, th
 - [ ] **Report generation as the last automatic step:** deliberately not done. The Director stops at
       `reporting` and a human generates the report. Revisit only if that changes.
 
-## MCP (step 4 and what step 3 left)
+## MCP (what's left after step 4)
 
 Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 `docs/history/development-3-mcp-and-review.md` ("Planned: MCP servers as the tool and RAG providers").
@@ -55,21 +58,13 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
       installed on the 8Rack machine. Run each once on the scanning host against the local test target
       and fix any line the parser misses. Watch dalfox's PoC brackets and arjun's result lines, which
       change between versions.
-- [ ] **Local or MCP per tool.** Step 3 put each MCP tool beside the local one as its own
-      `<server>.<tool>` catalog entry; the setting that picks one execution path for a tool wasn't
-      built. Decide whether step 4's comparison needs it, or whether agents' `execTools` allowlists are
-      enough to point a mission at one side. Seen 2026-11-23: mission rules saying "use the `tools.*`
-      tools" were followed by recon and the Web Analyzer but not by validators, which used local
-      `nmap` and `http_request` (the tool server has no `http_request`).
-- [ ] **Live output for MCP runs.** An MCP tool's output arrives only when the call ends; local runs
-      stream it to the approval card.
+- [ ] **Live output for tool runs.** A tool-server call returns its output only when it ends, so a
+      long scan shows nothing until then (the live-output plumbing went with the local executor).
 - [ ] **Scan source IP.** Record the scanning host's address on each mission (some programs require
       registered source IPs) and show it on the approval card.
 - [ ] **Server unreachable.** A run whose connection drops already settles as failed, and Tools → MCP
       servers shows the server's error. Still missing: a request for a tool on an offline server fails
       as "tool not found" (its tools leave the registry) instead of saying the server is offline.
-- [ ] **4. Compare, then remove the local executor.** Run the same mission both ways; remove
-      `toolExecutor.ts` execution only once findings, assets and reports match.
 - [ ] **Remove the local knowledge-base index** (`ragIndex.ts`, `backend/data/rag/`, the `ollama.ts`
       embedding call) once the RAG server has been used for real, so there's one implementation.
 - [ ] **Later, separately:** consider Ollama's native tool-calling for MCP tools instead of the
@@ -83,15 +78,14 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
       each write their own lines and terminal error; `streamUtils.ts#pipeNdjsonStream` covers only chat.
 - [ ] **A shared status-transition helper.** Each service settles its own statuses. That's where most
       race and stuck-`running` bugs came from, and why startup repair exists in several places.
-- [ ] **`InvalidToolArgumentsError` shows `WORKSPACE_ROOT`'s absolute path** to any caller. It's a
-      local-only app, so the impact is low.
 
 ## Security notes (accepted, not fixed)
 
 - [ ] **Prompt injection is reduced, not solved.** Target-controlled text reaches agent transcripts and
       the report prompt. Report prompts mark finding data as untrusted, and Markdown doesn't load
       remote images, but a local model can still follow injected text. The approval gate on every
-      real tool run is the control that matters.
+      real tool run is the control that matters, and tools whose approval switch is off don't have it:
+      scope is what holds them to the mission's targets.
 - [ ] **No authentication.** Safety rests on listening on 127.0.0.1 plus the host and origin checks.
       Anything that changes that (binding to a LAN address, a reverse proxy) needs real auth first,
       since `POST/PUT /api/agents` can rewrite an agent's prompt and tool list.
@@ -114,8 +108,8 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
   - **8Rack gets no output.** `enum` ignored `-timeout 5` and was still running after 7 minutes, and it
     prints nothing until it finishes; the names it had found were only in its database
     (`amass subs -names -d <domain>` reads them).
-  - So the built-in Amass tool and the "Subdomain Discovery" scan profile's amass step only work with
-    an older amass, and the setup checklist's install hint (`go install .../amass/v4/...`) is for v4.
+  - The local Amass tool and the "Subdomain Discovery" amass step were removed with the local
+    executor (2026-12-05); amass isn't in the tool server's catalog.
 
   Using it would need the engine kept off the network (a firewall rule for 4000, or a container on
   its own network), a run that stops on time and then reads the database, and a parser checked

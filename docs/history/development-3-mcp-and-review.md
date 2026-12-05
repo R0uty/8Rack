@@ -1447,3 +1447,49 @@ strict scope it was refused; that's the scope matcher's existing behaviour, not 
 
 Tests: backend 825, frontend 289.
 
+
+## All tools on the Kali tool server (2026-12-05)
+
+MCP step 4, done differently from the plan: instead of running each mission both ways and comparing,
+every tool moved to the tool server and the local executor was removed in one branch, because the
+tool server had already carried the 2026-11-23 and later missions without a gap the comparison would
+have caught.
+
+- **What moved:** `http_request`, `curl`, `nslookup` and the workspace file tools (`read_file`,
+  `write_file`, `list_directory`, `search_files`, `grep`) joined the tool server's catalog, which is now
+  30 tools. curl and http_request always run with `--proto =http,https --proto-redir =http,https` and
+  refuse changing them or `-K`/`--config`, since the server's path check can't see inside a URL.
+  `find` refuses `-exec`, `-delete` and the options that write files. write_file sends its content as a
+  second MCP parameter piped to `tee`; 8Rack keeps it in memory only, and a run whose content was lost
+  to a restart fails instead of writing an empty file.
+- **What was dropped:** `bash`, `python` and `git`. A tool that takes a command string would break the
+  fixed catalog, and no agent needed them for recon or validation. The local Amass tool went too (see
+  "amass tried on the MCP tool server and dropped").
+- **Scope:** the workspace tools skip the target check by their name on the server
+  (`WORKSPACE_TOOL_NAMES`, 8Rack's list), as the local filesystem tools did. Every other tool keeps the
+  full check.
+- **What was removed:** `toolExecutor.ts`, `tools/exec/builtins.ts`, the ExecTool types, executable
+  probing, the local enable switches (`backend/data/tools/overrides.json` is no longer read),
+  `GET /api/tools` and `PATCH /api/tools/:id`, and the Tools → Registry tab. Live tool output went with
+  them: a tool-server call returns its output only when it finishes, so `execution_output` events, the
+  scan stream's `output` events and the panes showing them had nothing left to send.
+- **What changed shape:** scan profile steps name a tool by its name on the server and resolve to the
+  enabled `<server>.<tool>`; the preview says which step can't run, but doesn't block the start. The
+  setup checklist lost its local tools group and lists every tool the profiles or the Director need
+  that the server lacks. Agent tool access lists tool-server ids, grouped by server. A request for a
+  bare name is refused with the id it likely meant. The repeat-run reuse matches tool-server runs only.
+  The tools preamble now says "needs human approval" only for tools that do, which the approval-switch
+  change had left saying for every tool.
+
+Live check: the new tool server copied into the `kali-ai` container and the image re-saved; all 30
+tools listed as installed, and the setup checklist ready. On a throwaway mission scoped to
+`127.0.0.1`: Quick Recon (dig, whois, httpx) ran on Kali; a Web Analyzer order against the backend's
+port ran `tools.httpx` and `tools.http_request` without asking (both logged as `tool_auto_approved`)
+and stopped for approval on `tools.nmap` and `tools.feroxbuster`, which were rejected, not run. The
+factory run the order started seeded a validator, which re-checked the httpx finding with
+`tools.http_request` and confirmed it, and a report generated from that finding built its evidence
+from the recorded `[mcp:tools] httpx` run. Seen on the way: the Vite dev server listens on `::1`, so
+`127.0.0.1:5173` is unreachable from the container; and cancelling a work order left its pending
+request in the queue (`TODO.md`).
+
+Tests: backend 801, frontend 285, tool server 43.

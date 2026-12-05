@@ -97,6 +97,7 @@ section"). Every heading of the old `DEVELOPMENT.md` is listed below with the fi
 - CI on GitHub Actions (2026-12-04)
 - amass tried on the MCP tool server and dropped (2026-12-05)
 - Tools can run without asking (2026-12-05)
+- All tools on the Kali tool server (2026-12-05)
 
 ## Plans and lists
 

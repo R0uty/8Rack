@@ -14,7 +14,8 @@
 8Rack turns an authorized bug-bounty engagement into a Mission that runs through a factory
 pipeline — Scope → Recon → Asset Discovery → Enumeration → Analysis → Vulnerability Discovery →
 Validation → Evidence → Report → Human Review — with purpose-built agents doing the work, real tool
-execution (nmap, ffuf, nuclei, bash, and more) gated behind human confirmation at every step, and a
+execution on a scanning host (nmap, ffuf, nuclei, httpx, and more) gated behind human confirmation
+(switchable per tool, off by default only for passive lookups), and a
 Factory Director that reads a mission's scope/assets/findings and drives that pipeline forward on
 its own between approvals. Everything a mission produces — assets, work orders, findings, evidence,
 reports — is scoped to that mission and stays on your machine, with no accounts, no database, and no
@@ -46,12 +47,12 @@ check and record. See
 - **Security Work Orders** — a trackable unit of agent work (objective, target, priority,
   dependencies, related assets/findings) backed by a real Orchestrator task underneath, so a work
   order can request tools and pause for confirmation just like any other agent task.
-- **Tool Execution Framework** — ~20 real recon/exec tools (`nmap`, `ffuf`, `nuclei`, `httpx`,
-  `subfinder`, `amass`, `bash`, `python`, filesystem ops, and more), each agent restricted to its own
-  allowed subset. **Every tool requires explicit human confirmation before it runs**, aggregated into
-  a single Approval Queue, and filesystem tools are sandboxed to a configurable workspace root — an
-  agent can never touch your machine without you approving it first. The tools run on this machine,
-  or on a scanning host through an MCP tool server (see below).
+- **Tools on a scanning host** — 30 real recon and web tools (`nmap`, `ffuf`, `nuclei`, `httpx`,
+  `subfinder`, `sqlmap`, `http_request`, workspace file tools, and more) run on an MCP tool server
+  ([`mcp-servers/tools/`](mcp-servers/tools/), for example in a Kali container), never as processes
+  on this machine. Each agent can be restricted to its own allowed subset. **A tool asks for your
+  approval before it runs** unless you switch that off for it; only passive lookups (dig, whois,
+  httpx, http_request, ...) start switched off. Scope is checked on every run either way.
 - **Orchestrator** — the autonomous tool-calling loop every Work Order runs on: an agent reasons
   about an objective, requests a tool, pauses for your Approve/Reject, feeds the result back, and
   repeats until it has an answer — with configurable loop-prevention caps.
@@ -79,9 +80,8 @@ check and record. See
   `mcp-servers/rag/` on the same machine.
 - **MCP servers** — connect 8Rack to MCP servers over HTTPS with a token per server; the Tools page
   lists each server's state and the tools it offers. Agents reach the knowledge base server through
-  their search tool. Other servers' tools start disabled; enable one and agents can call it, each call
-  behind the same approval and scope checks as a local tool. A tool server is in
-  [`mcp-servers/tools/`](mcp-servers/tools/).
+  their search tool. A tool server's tools start disabled; enable one and agents can call it, behind
+  the approval switch and scope checks. The tool server is in [`mcp-servers/tools/`](mcp-servers/tools/).
 - **A focused UI** — one mission picked in the sidebar, a Factory Dashboard (pipeline, approval queue,
   live stats) as the default view, and a dark/light theme. Seven top-level views: Factory, Work Orders,
   Assets, Findings, Reports, Agents, Tools.
@@ -112,7 +112,7 @@ edit or add one and hit "Reload" in the sidebar, no restart needed.
 ├── frontend/      # React + TypeScript + Vite UI
 └── mcp-servers/
     ├── rag/       # Python MCP server for the knowledge base (optional - see its README)
-    └── tools/     # Python MCP server that runs recon tools on a scanning host (optional - see its README)
+    └── tools/     # Python MCP server that runs every tool on a scanning host (needed for tool runs - see its README)
 ```
 
 See `CLAUDE.md` for a fuller architecture overview, and `DEVELOPMENT.md` for how the system works and
@@ -120,10 +120,10 @@ why.
 
 ## Moving tools and RAG to MCP servers
 
-Today every tool runs as a process on the same machine as 8Rack, confined by a check on its arguments.
-The plan is to move the tools and the knowledge base behind MCP servers, with the tool server on a
-separate scanning host. A separate host is a much stronger boundary than an argument check, and it
-gives 8Rack a real plugin boundary for tools.
+Every tool runs on an MCP tool server, ideally on a separate scanning host (since 2026-12-05 there is
+no local executor). A separate host is a much stronger boundary than an argument check on this
+machine, and it gives 8Rack a real plugin boundary for tools. The knowledge base can move behind an
+MCP server too.
 
 **What changes:** 8Rack becomes an MCP client. It connects to each server over HTTPS with a bearer
 token and calls the server's tools instead of starting processes itself. The model is unaffected: it
@@ -131,7 +131,7 @@ still runs in your local Ollama.
 
 **What stays in 8Rack:** every decision. Servers only execute.
 
-- You still approve every real tool run before it happens.
+- You approve each tool run before it happens, unless you switched approval off for that tool.
 - Scope checks, enabled/disabled tools, findings, assets, history and the Activity Timeline stay here.
 - Tool names and descriptions from a server are treated as untrusted. Tools a server offers start
   disabled until you turn them on.
@@ -148,13 +148,13 @@ still runs in your local Ollama.
 | 1. MCP client: connect to servers and list their tools on Tools → MCP servers | Done |
 | 2. Knowledge base on an MCP server (`mcp-servers/rag/`, set `MCP_RAG_SERVER`) | Done |
 | 3. Tools on an MCP server (`mcp-servers/tools/`), running beside the local tools, and the switch to enable MCP tools | Done |
-| 4. Remove local tool execution once a full mission run gives the same results | Planned |
+| 4. Every tool on the tool server, local tool execution removed | Done (2026-12-05) |
 
 Setup for what exists now is under [Configuration](#configuration) (`MCP_SERVERS`, `MCP_TOKEN_<ID>`,
 `MCP_RAG_SERVER`, `MCP_TOOL_TIMEOUT_MS`), and each server's own setup is in its README
-(`mcp-servers/rag/`, `mcp-servers/tools/`). The tool server runs a fixed catalog of recon tools (nmap,
-httpx, nuclei, subfinder, dig, whois, ffuf, katana) and returns raw output for 8Rack's parsers. A
-scanning host must serve HTTPS; for a local test it runs on loopback.
+(`mcp-servers/rag/`, `mcp-servers/tools/`). The tool server runs a fixed catalog of tools (see its
+README) and returns raw output for 8Rack's parsers. A scanning host must serve HTTPS; on the same
+machine it runs on loopback.
 A summary of the design is in `DEVELOPMENT.md` under "Knowledge base and MCP". The full reasoning is in
 `docs/history/development-3-mcp-and-review.md`, and the remaining steps are in `TODO.md`.
 
@@ -162,7 +162,7 @@ A summary of the design is in `DEVELOPMENT.md` under "Knowledge base and MCP". T
 
 - Node.js 20+
 - [Ollama](https://ollama.com) running locally (`ollama serve`), default at `http://localhost:11434`
-- Optional, for now: an MCP server reachable over HTTPS (see
+- To run any tool: the tool server (`mcp-servers/tools/`), on loopback or reachable over HTTPS (see
   [Moving tools and RAG to MCP servers](#moving-tools-and-rag-to-mcp-servers))
 
 ## Getting started
@@ -205,7 +205,7 @@ All backend configuration is via `backend/.env` (see `backend/.env.example`):
 | `ALLOWED_HOSTS` | _(unset)_ | DNS-rebinding defense — Host-header allowlist (comma-separated, each including its port); defaults to `localhost`/`127.0.0.1`/`[::1]` on `PORT` when `HOST` is left at its default, not enforced when `HOST` is set to anything else |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama is running |
 | `CORS_ORIGIN` | `http://localhost:5173` | Allowed frontend origin |
-| `WORKSPACE_ROOT` | `backend/workspace` | Root that filesystem exec tools and the knowledge base are confined to |
+| `WORKSPACE_ROOT` | `backend/workspace` | What the built-in knowledge-base index reads (tools use the tool server's own workspace) |
 | `MAX_ORCHESTRATOR_TOOL_CALLS` | `20` | Orchestrator loop-prevention cap |
 | `MAX_ORCHESTRATOR_TASK_TIME_MS` | `600000` | Orchestrator loop-prevention cap |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | Model used to embed the knowledge base — pull it first: `ollama pull nomic-embed-text` |
