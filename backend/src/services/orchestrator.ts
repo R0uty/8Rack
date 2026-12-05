@@ -4,6 +4,7 @@ import { getAgent } from "./agentManager.js";
 import { streamAgentChat } from "./chatService.js";
 import {
   cancelExecution,
+  confirmExecution,
   getExecution,
   listExecToolsWithStatus,
   listExecutions,
@@ -11,7 +12,8 @@ import {
   requestExecution,
 } from "./toolManager.js";
 import { getStatus as getRagStatus, search as searchKnowledgeBase } from "./knowledgeBase.js";
-import { listMcpTools } from "./mcpClient.js";
+import { getMcpTool, listMcpTools } from "./mcpClient.js";
+import { logActivity } from "./activityLog.js";
 import { executionContaining } from "./reportEvidence.js";
 import {
   createAgentFinding,
@@ -1696,7 +1698,37 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
   task.pendingExecutionId = record.id;
   task.status = "waiting_confirmation";
   touch(task);
+
+  if (getMcpTool(record.toolId)?.requiresApproval === false) return runWithoutAsking(task, record, onChunk, signal);
   return task;
+}
+
+/**
+ * A tool a human set to run without approval (Tools → MCP servers): confirm it here instead of
+ * waiting, then carry on with its result as if it had been approved. The record was still created by
+ * requestExecution, so scope, argument and privilege checks ran, and confirmExecution checks scope
+ * again. If the run can't start (the concurrency cap, a scope change), the task stays waiting and the
+ * record pending, so it reaches a human like any other request.
+ */
+async function runWithoutAsking(
+  task: OrchestratorTask,
+  record: ExecutionRecord,
+  onChunk?: ChunkListener,
+  signal?: AbortSignal,
+): Promise<OrchestratorTask> {
+  await logActivity(task.missionId, "tool_auto_approved", `Ran ${record.toolId} without asking: ${record.resolvedCommand}`, {
+    executionId: record.id,
+    tool: record.toolId,
+  }).catch((err) => console.error("[orchestrator] activity log failed:", err));
+  try {
+    await confirmExecution(record.id);
+  } catch (err) {
+    console.warn(`[orchestrator] ${record.toolId} runs without asking, but couldn't start - left for a human:`, err);
+    return task;
+  }
+  // A cancel that landed while the tool ran has already settled the task.
+  if (task.status !== "waiting_confirmation" || task.pendingExecutionId !== record.id) return task;
+  return resumeTask(task.id, onChunk, signal);
 }
 
 export async function createTask(

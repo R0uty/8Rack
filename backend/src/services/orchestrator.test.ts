@@ -4,6 +4,7 @@ import { getAgent } from "./agentManager.js";
 import { streamAgentChat } from "./chatService.js";
 import {
   cancelExecution,
+  confirmExecution,
   getExecution,
   listExecToolsWithStatus,
   listExecutions,
@@ -35,7 +36,8 @@ import { getStatus as getRagStatus, search as searchKnowledgeBase } from "./know
 import { createFinding, getMissionFindings } from "./findingsManager.js";
 import { listAssets } from "./assetManager.js";
 import { queryNvd } from "./cveLookup.js";
-import { listMcpTools } from "./mcpClient.js";
+import { getMcpTool, listMcpTools } from "./mcpClient.js";
+import { logActivity } from "./activityLog.js";
 import { getMission, onMissionDeleted } from "./missionManager.js";
 import { writeMissionJson } from "./missionStore.js";
 import type { AgentWithStatus } from "../types/agent.js";
@@ -51,9 +53,11 @@ vi.mock("./toolManager.js", () => ({
   getExecution: vi.fn(),
   listExecutions: vi.fn(() => []),
   cancelExecution: vi.fn(),
+  confirmExecution: vi.fn(),
   rejectExecution: vi.fn(),
   listExecToolsWithStatus: vi.fn(() => []),
 }));
+vi.mock("./activityLog.js", () => ({ logActivity: vi.fn(async () => undefined) }));
 vi.mock("./missionStore.js", () => ({
   listMissionIds: vi.fn(async () => []),
   readMissionJson: vi.fn(async () => []),
@@ -62,7 +66,7 @@ vi.mock("./missionStore.js", () => ({
 vi.mock("./missionManager.js", () => ({ getMission: vi.fn(async () => undefined), onMissionDeleted: vi.fn() }));
 vi.mock("./knowledgeBase.js", () => ({ getStatus: vi.fn(), search: vi.fn() }));
 vi.mock("./cveLookup.js", () => ({ queryNvd: vi.fn() }));
-vi.mock("./mcpClient.js", () => ({ listMcpTools: vi.fn(() => []) }));
+vi.mock("./mcpClient.js", () => ({ listMcpTools: vi.fn(() => []), getMcpTool: vi.fn(() => undefined) }));
 
 const mockOnMissionDeleted = vi.mocked(onMissionDeleted);
 /** Captured once, synchronously, right here at module load - every module in this test's import
@@ -92,6 +96,9 @@ const mockSearchKnowledgeBase = vi.mocked(searchKnowledgeBase);
 const mockGetMission = vi.mocked(getMission);
 const mockQueryNvd = vi.mocked(queryNvd);
 const mockListMcpTools = vi.mocked(listMcpTools);
+const mockGetMcpTool = vi.mocked(getMcpTool);
+const mockConfirmExecution = vi.mocked(confirmExecution);
+const mockLogActivity = vi.mocked(logActivity);
 
 const fixtureAgent: AgentWithStatus = {
   id: "test-agent",
@@ -2736,5 +2743,97 @@ describe("repeat of a command that already ran in the mission", () => {
     const [updated] = getMissionFindings(missionId);
     expect(updated.status).toBe("confirmed");
     expect(updated.validationExecutionIds).toEqual([earlier.id]);
+  });
+});
+
+describe("tools that run without asking", () => {
+  const mcp = (toolName: string, requiresApproval: boolean) => ({
+    id: `tools.${toolName}`,
+    serverId: "tools",
+    toolName,
+    description: "",
+    enabled: true,
+    requiresApproval,
+  });
+
+  it("runs a tool that doesn't need approval and continues with its output", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["example.com"]}', "Done."]));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    const record = fixtureExecution({ status: "pending_confirmation", toolId: "tools.dig", arguments: ["example.com"] });
+    mockRequestExecution.mockResolvedValue(record);
+    const finished = fixtureExecution({ ...record, status: "completed", result: { ...record.result!, stdout: "93.184.216.34\n" } });
+    mockConfirmExecution.mockResolvedValue(finished);
+    mockGetExecution.mockReturnValue(finished);
+
+    const task = await createTask("test-agent", "objective", "proj-auto-1");
+
+    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id);
+    expect(task.status).toBe("completed");
+    const toolMessage = task.messages.find((m) => m.role === "tool");
+    expect(toolMessage && JSON.parse(toolMessage.content).stdout).toContain("93.184.216.34");
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      "proj-auto-1",
+      "tool_auto_approved",
+      expect.stringContaining("tools.dig"),
+      expect.objectContaining({ executionId: record.id, tool: "tools.dig" }),
+    );
+  });
+
+  it("still asks for a tool that needs approval", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.nmap", "arguments": ["example.com"]}']));
+    mockGetMcpTool.mockReturnValue(mcp("nmap", true));
+    const record = fixtureExecution({ status: "pending_confirmation", toolId: "tools.nmap", arguments: ["example.com"] });
+    mockRequestExecution.mockResolvedValue(record);
+
+    const task = await createTask("test-agent", "objective", "proj-auto-2");
+
+    expect(task.status).toBe("waiting_confirmation");
+    expect(mockConfirmExecution).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("refuses an out-of-scope request for a tool that runs without asking", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["other.org"]}']));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    mockRequestExecution.mockRejectedValue(new Error("Target(s) outside mission scope: other.org"));
+
+    const task = await createTask("test-agent", "objective", "proj-auto-3");
+
+    expect(mockConfirmExecution).not.toHaveBeenCalled();
+    expect(task.status).toBe("waiting_guidance");
+    expect(task.messages.at(-1)?.content).toContain("outside mission scope");
+  });
+
+  it("leaves an auto-approved run for a human when it can't start", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["example.com"]}']));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    const record = fixtureExecution({ status: "pending_confirmation", toolId: "tools.dig", arguments: ["example.com"] });
+    mockRequestExecution.mockResolvedValue(record);
+    mockConfirmExecution.mockRejectedValue(new Error("Too many executions running"));
+
+    const task = await createTask("test-agent", "objective", "proj-auto-4");
+
+    expect(task.status).toBe("waiting_confirmation");
+    expect(task.pendingExecutionId).toBe(record.id);
+  });
+
+  it("cancelling a task cancels its running auto-approved run", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.dig", "arguments": ["example.com"]}', "Done."]));
+    mockGetMcpTool.mockReturnValue(mcp("dig", false));
+    const record = fixtureExecution({ status: "pending_confirmation", toolId: "tools.dig", arguments: ["example.com"] });
+    mockRequestExecution.mockResolvedValue(record);
+    let finish!: (r: ExecutionRecord) => void;
+    mockConfirmExecution.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    mockGetExecution.mockReturnValue({ ...record, status: "running" });
+    let created: OrchestratorTask | undefined;
+
+    const running = createTask("test-agent", "objective", "proj-auto-5", undefined, undefined, undefined, (t) => (created = t));
+    await vi.waitFor(() => expect(mockConfirmExecution).toHaveBeenCalled());
+    cancelTask(created!.id);
+    finish({ ...record, status: "cancelled" });
+    const task = await running;
+
+    expect(mockCancelExecution).toHaveBeenCalledWith(record.id);
+    expect(task.status).toBe("cancelled");
   });
 });
