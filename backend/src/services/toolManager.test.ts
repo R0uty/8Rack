@@ -857,7 +857,7 @@ describe("MCP tool executions", () => {
     const onStarted = vi.fn((r: { status: string }) => startedAs.push(r.status));
     const done = await confirmExecution(pending.id, undefined, onStarted);
 
-    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal));
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined);
     // The confirm route answers on onStarted - an MCP run must fire it too, or the request hangs.
     expect(onStarted).toHaveBeenCalledOnce();
     expect(startedAs).toEqual(["running"]);
@@ -876,6 +876,52 @@ describe("MCP tool executions", () => {
 
     expect(mockCallMcpTool).not.toHaveBeenCalled();
     expect(getExecution(pending.id)?.status).toBe("pending_confirmation");
+  });
+
+  it("runs tools.write_file with its content and never stores it", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ id: "tools.write_file", toolName: "write_file" }));
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0, scope: ["example.com"] });
+    mockCallMcpTool.mockResolvedValue({ ...callOk, stdout: "" });
+
+    const pending = await requestExecution({ tool: "tools.write_file", arguments: ["notes/a.txt"], stdin: "secret notes", missionId: "proj-mcp" });
+
+    expect(pending.resolvedCommand).toBe("[mcp:tools] write_file notes/a.txt (stdin: 12 bytes)");
+    expect(JSON.stringify(pending)).not.toContain("secret notes");
+    const done = await confirmExecution(pending.id);
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "write_file", ["notes/a.txt"], expect.any(AbortSignal), "secret notes");
+    expect(done.status).toBe("completed");
+    expect(JSON.stringify(done)).not.toContain("secret notes");
+  });
+
+  it("passes no content to a tool that takes none", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool());
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0 });
+    mockCallMcpTool.mockResolvedValue(callOk);
+
+    const pending = await requestExecution({ tool: "tools.nmap", arguments: ["127.0.0.2"], stdin: "ignored", missionId: "proj-mcp" });
+    await confirmExecution(pending.id);
+
+    expect(pending.resolvedCommand).toBe("[mcp:tools] nmap 127.0.0.2");
+    expect(mockCallMcpTool).toHaveBeenCalledWith("tools", "nmap", ["127.0.0.2"], expect.any(AbortSignal), undefined);
+  });
+
+  it("tools.read_file needs no target under a strict scope", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ id: "tools.read_file", toolName: "read_file" }));
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0, scope: ["example.com"] });
+
+    const pending = await requestExecution({ tool: "tools.read_file", arguments: ["notes.example.org.txt"], missionId: "proj-mcp" });
+
+    expect(pending.status).toBe("pending_confirmation");
+    expect(pending.scopeWarning).toBeUndefined();
+  });
+
+  it("refuses a file URL for http_request", async () => {
+    mockGetMcpTool.mockReturnValue(mcpTool({ id: "tools.http_request", toolName: "http_request" }));
+    mockGetMission.mockResolvedValue({ id: "proj-mcp", name: "M", notes: "", createdAt: 0, scope: ["example.com"] });
+
+    await expect(
+      requestExecution({ tool: "tools.http_request", arguments: ["file:///etc/passwd"], missionId: "proj-mcp" }),
+    ).rejects.toThrow(OutOfScopeError);
   });
 
   it("settles as failed when the server call throws", async () => {

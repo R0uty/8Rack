@@ -2902,3 +2902,17 @@ describe("tools that run without asking", () => {
   });
 });
 
+describe("tools.write_file", () => {
+  it("turns a two-element tools.write_file call into path plus content", async () => {
+    mockStreamAgentChat.mockImplementation(repliesGenerator(['{"tool": "tools.write_file", "arguments": ["notes/a.txt", "hello"]}']));
+    mockGetMcpTool.mockReturnValue({ id: "tools.write_file", serverId: "tools", toolName: "write_file", description: "", enabled: true, requiresApproval: true });
+    mockRequestExecution.mockResolvedValue(fixtureExecution({ status: "pending_confirmation", toolId: "tools.write_file" }));
+
+    await createTask("test-agent", "objective", "proj-write-1");
+
+    expect(mockRequestExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ tool: "tools.write_file", arguments: ["notes/a.txt"], stdin: "hello" }),
+    );
+  });
+});
+

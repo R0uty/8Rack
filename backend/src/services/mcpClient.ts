@@ -504,7 +504,15 @@ function normalizeCallResult(raw: Record<string, unknown>): McpCallResult {
  * server is then responsible for killing its process group. Throws if the server is no longer
  * configured or can't be reached, which toolManager surfaces as a failed execution.
  */
-export async function callMcpTool(serverId: string, toolName: string, args: string[], signal?: AbortSignal): Promise<McpCallResult> {
+/** `content` is the extra stdin parameter a tool like write_file takes (mcp-servers/tools catalog.py
+ * `stdin_param`); left out of the call when undefined. */
+export async function callMcpTool(
+  serverId: string,
+  toolName: string,
+  args: string[],
+  signal?: AbortSignal,
+  content?: string,
+): Promise<McpCallResult> {
   const server = configuredServers().servers.find((s) => s.id === serverId);
   if (!server) throw new Error(`MCP server "${serverId}" is no longer configured.`);
 
@@ -512,7 +520,7 @@ export async function callMcpTool(serverId: string, toolName: string, args: stri
   try {
     await client.connect(transport, { timeout: env.mcpRequestTimeoutMs });
     const result = await client.callTool(
-      { name: toolName, arguments: { args } },
+      { name: toolName, arguments: content === undefined ? { args } : { args, content } },
       undefined,
       { timeout: env.mcpToolTimeoutMs, signal },
     );

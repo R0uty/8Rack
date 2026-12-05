@@ -73,7 +73,9 @@ function splitWriteFileContent(toolRequest: {
   tool: string;
   arguments: string[];
 }): { arguments: string[]; stdin: string | undefined } {
-  if (toolRequest.tool !== WRITE_FILE_TOOL_ID) return { arguments: toolRequest.arguments, stdin: undefined };
+  // The local tool, or a tool server's write_file (`<server>.write_file`), which takes the same shape.
+  const isWriteFile = toolRequest.tool === WRITE_FILE_TOOL_ID || getMcpTool(toolRequest.tool)?.toolName === WRITE_FILE_TOOL_ID;
+  if (!isWriteFile) return { arguments: toolRequest.arguments, stdin: undefined };
   const [path, content] = toolRequest.arguments;
   return { arguments: path !== undefined ? [path] : [], stdin: content };
 }

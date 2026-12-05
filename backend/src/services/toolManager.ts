@@ -519,6 +519,11 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
   if (runningControllers.size >= env.maxConcurrentExecutions) {
     throw new TooManyConcurrentExecutionsError(env.maxConcurrentExecutions);
   }
+  // Content is only ever in memory (see pendingStdin). A record that needs it but has none left would
+  // write an empty file, so it fails instead.
+  const content = pendingStdin.get(record.id);
+  pendingStdin.delete(record.id);
+  const lostContent = content === undefined && STDIN_MARKER.test(record.resolvedCommand);
 
   record.status = "running";
   record.startedAt = Date.now();
@@ -532,7 +537,8 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
   const started = Date.now();
   let result: ExecutionResult;
   try {
-    const call = await callMcpTool(record.mcp.serverId, record.mcp.toolName, record.arguments, controller.signal);
+    if (lostContent) throw new Error("This write's content is no longer held in memory, so nothing was written.");
+    const call = await callMcpTool(record.mcp.serverId, record.mcp.toolName, record.arguments, controller.signal, content);
     result = {
       stdout: call.stdout,
       stderr: call.stderr,
@@ -582,6 +588,14 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
  * network by definition, so it always goes through the full scope check (see checkExecutionScope). */
 const LOCAL_ONLY_TOOL_IDS = new Set(["read_file", "write_file", "list_directory", "search_files", "grep"]);
 
+/** The tool server's workspace tools, by their name on the server: they only touch the scanning host's
+ * workspace (the server confines their paths), so scope has nothing to say about them either. This is
+ * 8Rack's list, not anything a server claims - a server could still name another tool "grep", but the
+ * server is one the operator configured. Only these names get it with stdin content (write_file). */
+export const WORKSPACE_TOOL_NAMES: ReadonlySet<string> = new Set(["read_file", "write_file", "list_directory", "search_files", "grep"]);
+const STDIN_TOOL_NAMES = new Set(["write_file"]);
+const STDIN_MARKER = / \(stdin: \d+ bytes\)$/;
+
 /**
  * Best-effort mission scope check (see scopeMatcher.ts's module doc comment for why argv has no
  * reliable "target"). Three outcomes for the confirming human: a clear violation blocks outright
@@ -596,6 +610,8 @@ const LOCAL_ONLY_TOOL_IDS = new Set(["read_file", "write_file", "list_directory"
  */
 async function checkExecutionScope(missionId: string, toolId: string, args: string[]): Promise<string | undefined> {
   if (LOCAL_ONLY_TOOL_IDS.has(toolId)) return undefined;
+  const mcpName = getMcpTool(toolId)?.toolName;
+  if (mcpName !== undefined && WORKSPACE_TOOL_NAMES.has(mcpName)) return undefined;
 
   let mission;
   try {
@@ -642,7 +658,11 @@ async function requestMcpExecution(body: ToolRequestBody, mcpTool: McpTool): Pro
     throw new InvalidToolArgumentsError("arguments must be an array of strings");
   }
 
-  const resolvedCommand = [`[mcp:${mcpTool.serverId}]`, mcpTool.toolName, ...body.arguments].join(" ");
+  // Only write_file takes content; anything else sent with stdin has it dropped, as the server would.
+  const stdin = STDIN_TOOL_NAMES.has(mcpTool.toolName) ? body.stdin : undefined;
+  const resolvedCommand =
+    [`[mcp:${mcpTool.serverId}]`, mcpTool.toolName, ...body.arguments].join(" ") +
+    (stdin !== undefined ? ` (stdin: ${Buffer.byteLength(stdin, "utf-8")} bytes)` : "");
   assertNotPrivileged(resolvedCommand);
   const scopeWarning = await checkExecutionScope(body.missionId, mcpTool.id, body.arguments);
 
@@ -660,6 +680,7 @@ async function requestMcpExecution(body: ToolRequestBody, mcpTool: McpTool): Pro
     mcp: { serverId: mcpTool.serverId, toolName: mcpTool.toolName },
   };
   executions.set(record.id, record);
+  if (stdin !== undefined) pendingStdin.set(record.id, stdin);
   trimHistory(record.missionId);
   await persistExecutions(record.missionId);
 
