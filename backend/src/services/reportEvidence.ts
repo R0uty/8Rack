@@ -175,3 +175,51 @@ export function sanitizeNarrative(text: string): string {
   }
   return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const INLINE_CODE = /(`+)[\s\S]*?\1/g;
+
+function neutralizeText(text: string): string {
+  return (
+    text
+      // An image loads as soon as the report is rendered - on a bug-bounty platform or in any Markdown
+      // viewer - and an injected agent chose its URL. A link only loads if a person follows it.
+      .replace(/!\[([^\]]*)\]/g, (_match, alt: string) => (alt.trim() ? `[image: ${alt}]` : "[image]"))
+      // Raw HTML (<img>, <iframe>, ...) shows as text. "<https://...>" autolinks and "a < b" stay.
+      .replace(/<(?=\/?[a-zA-Z!])(?![a-zA-Z][a-zA-Z0-9+.-]*:)/g, "&lt;")
+  );
+}
+
+/**
+ * The last pass over a whole report (reportManager.ts#assembleMarkdown): nothing in it may make a
+ * Markdown renderer fetch anything by itself. Agent prose, finding titles and descriptions all come from
+ * text a target could have shaped. The app's own renderer already turns images into links
+ * (frontend Markdown.tsx), but a downloaded report gets pasted into other renderers. Recorded output in
+ * fenced or inline code is left exactly as it was - it's evidence, and code doesn't render anyway.
+ */
+export function neutralizeRemoteContent(markdown: string): string {
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split("\n")) {
+    if (fence) {
+      out.push(line);
+      const closing = new RegExp(`^[ \\t]{0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`);
+      if (closing.test(line)) fence = null;
+      continue;
+    }
+    const open = line.match(FENCE_OPEN);
+    if (open) {
+      fence = open[1];
+      out.push(line);
+      continue;
+    }
+    let result = "";
+    let last = 0;
+    for (const code of line.matchAll(INLINE_CODE)) {
+      result += neutralizeText(line.slice(last, code.index)) + code[0];
+      last = code.index + code[0].length;
+    }
+    out.push(result + neutralizeText(line.slice(last)));
+  }
+  return out.join("\n");
+}

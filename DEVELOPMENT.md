@@ -127,7 +127,9 @@ in control of what runs and against what.
   all carry prompt injection. An enabled MCP tool's description (cut to a fixed length) is shown to
   agents in the tools list, so a server can put text in front of a model. Report prompts mark finding data as untrusted. Rendered Markdown never
   loads remote images (they become links), so viewing a report can't make a request to a host an agent
-  picked. Report evidence is fenced so it can't open a new section. None of this stops a model from
+  picked. The report's Markdown itself holds no images or raw HTML either
+  (`reportEvidence.ts#neutralizeRemoteContent`), so a downloaded report pasted into a bug-bounty
+  platform or another viewer can't either. Report evidence is fenced so it can't open a new section. None of this stops a model from
   *following* injected text. The approval gate is the actual control.
 - **Agent configs can be rewritten over the API** (`POST/PUT /api/agents`), including `systemPrompt`
   and `execTools`. The host and origin checks are what stop another site or a LAN client from doing
@@ -349,6 +351,11 @@ in control of what runs and against what.
   `sanitizeNarrative` removes any code blocks and evidence/reproduction/PoC sections it writes anyway,
   and demotes its headings. That's enforcement, not tidying: small models invented scan output when
   asked for evidence.
+- **The finished Markdown loads nothing by itself** (`neutralizeRemoteContent`, the last step of
+  `assembleMarkdown`). Outside code, `![alt](url)` becomes `[image: alt](url)` and raw HTML tags are
+  escaped (`&lt;img ...`), while `<https://...>` autolinks stay. Fenced and inline code, which holds the
+  recorded output, is left exactly as it was. Agent prose, finding titles and descriptions all pass
+  through it.
 - **8Rack writes the evidence and reproduction** (`reportEvidence.ts`) from the mission's recorded
   executions. Evidence counts as recorded if it is linked to a real execution, or if its text (12+
   characters, terminal codes stripped) appears in a run's output. Anything else goes under "Unverified

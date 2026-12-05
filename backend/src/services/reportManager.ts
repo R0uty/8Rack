@@ -3,7 +3,7 @@ import { getAgent } from "./agentManager.js";
 import { streamAgentChat } from "./chatService.js";
 import { getFinding } from "./findingsManager.js";
 import { listExecutions } from "./toolManager.js";
-import { collectEvidence, renderFindingSection, sanitizeNarrative, type FindingEvidence } from "./reportEvidence.js";
+import { collectEvidence, neutralizeRemoteContent, renderFindingSection, sanitizeNarrative, type FindingEvidence } from "./reportEvidence.js";
 import { listMissionIds, readMissionJson, writeMissionJson } from "./missionStore.js";
 import { onMissionDeleted } from "./missionManager.js";
 import { logActivity } from "./activityLog.js";
@@ -149,7 +149,7 @@ function assembleMarkdown(
   const unbacked = evidence.filter((e) => e.recorded.length === 0).length;
   const proseIssues = checkProse(summary, narratives, findings, evidence);
   const proseCheck = renderProseCheck(proseIssues);
-  const markdown = [
+  const markdown = neutralizeRemoteContent([
     `# ${title}`,
     `## Executive Summary\n\n${summary || NO_SUMMARY}`,
     ...(unbacked > 0
@@ -160,7 +160,7 @@ function assembleMarkdown(
       : []),
     ...(proseCheck ? [proseCheck] : []),
     ...findings.map((f, i) => renderFindingSection(f, i + 1, evidence[i], narratives[i])),
-  ].join("\n\n");
+  ].join("\n\n"));
   return { markdown, proseIssues };
 }
 

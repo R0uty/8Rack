@@ -131,6 +131,18 @@ describe("createReport", () => {
     expect(events.some((e) => e.type === "report_generated" && e.meta?.reportId === report.id)).toBe(true);
   });
 
+  it("writes no image or raw HTML a renderer would load into the report", async () => {
+    mockGetFinding.mockReturnValue(fixtureFinding({ title: "XSS <img src=https://evil.gg/t.png>" }));
+    mockStreamAgentChat.mockImplementation(
+      replyGenerator("## Executive Summary\nBad ![x](https://evil.gg/?s=1).\n## Finding 1\nFix <img src=https://evil.gg/n.png>."),
+    );
+
+    const report = await createReport("proj-1", "My Report", ["finding-1"], () => {});
+
+    expect(report.markdown).not.toMatch(/!\[|<img/);
+    expect(report.markdown).toContain("[image: x](https://evil.gg/?s=1)");
+  });
+
   it("passes the findings' data into the agent prompt", async () => {
     mockGetFinding.mockReturnValue(fixtureFinding({ title: "SQL Injection in /login", target: "example.com" }));
     mockStreamAgentChat.mockImplementation(replyGenerator("report body"));
