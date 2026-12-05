@@ -149,6 +149,51 @@ export function extractTargets(args: string[], extraTlds: ReadonlySet<string> = 
   return [...targets];
 }
 
+/** A whole argument that is a host, optionally with a port or a path: "evil.gg", "localhost:3001/api",
+ * "2130706433:3001", "ns.evil.gg" (after dig's "@"). */
+const HOST_ARG_RE = /^([a-z0-9_.-]+)(:\d{1,5})?([/?#]\S*)?$/i;
+/** Endings that are file names here, not TLDs - "hosts.txt", "results.json". Real TLDs that are also file
+ * extensions (.sh, .py, .md) stay hosts: a file name that fails the check is refused, never let through. */
+const FILE_EXTENSIONS = new Set(["txt", "json", "yaml", "yml", "csv", "lst", "log", "conf", "cfg", "ini", "out", "xml", "html", "htm", "nmap", "gnmap"]);
+
+/**
+ * The strict reading, for tools that reach the network and for any tool that runs without a human
+ * approving it: every whole argument shaped like a host is one, whatever its TLD - "localhost", "evil.gg",
+ * dig's "@ns.evil.gg", curl's bare "host:port/path" (it adds http:// itself) and a decimal IPv4 with a port
+ * ("2130706433:3001", normalized the way the tool's URL parser would). extractTargets alone only trusts a
+ * fixed list of TLDs, so these slipped past it as soon as one in-scope target was also on the line.
+ * Option values ("--url=evil.gg") count too; options themselves, dig's "+opts", bare numbers ("1.5") and
+ * file names ("hosts.txt") don't.
+ */
+export function extractHostArguments(args: string[]): string[] {
+  const hosts = new Set<string>();
+  for (const raw of args) {
+    let arg = raw.trim();
+    if (arg.startsWith("+")) continue;
+    if (arg.startsWith("-")) {
+      const eq = arg.indexOf("=");
+      if (!arg.startsWith("--") || eq === -1) continue;
+      arg = arg.slice(eq + 1);
+    }
+    if (arg.startsWith("@")) arg = arg.slice(1);
+    if (arg.includes("://")) continue; // a real URL - extractTargets parses those
+    const match = arg.match(HOST_ARG_RE);
+    if (!match) continue;
+    const [, host, port, path] = match;
+    const lower = host.toLowerCase().replace(/\.$/, "");
+    if (!lower.includes(".") && lower !== "localhost" && !port) continue;
+    if (/^\d+(\.\d+)?$/.test(lower) && !port) continue;
+    if (!port && !path && FILE_EXTENSIONS.has(tldOf(lower))) continue;
+    try {
+      const hostname = normalizeHost(new URL(`http://${lower}${port ?? ""}`).hostname);
+      hosts.add(hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname);
+    } catch {
+      // Not a parseable host after all.
+    }
+  }
+  return [...hosts];
+}
+
 function ipToInt(ip: string): number | undefined {
   const parts = ip.split(".").map(Number);
   if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return undefined;
@@ -237,10 +282,16 @@ export type ScopeVerdict =
 
 /** The general-purpose check for a freeform argv - see the module doc comment for why "unknown"
  * (nothing target-shaped found) is its own verdict rather than folded into either allow or deny. */
-export function checkScope(scope: string[] | undefined, outOfScope: string[] | undefined, args: string[]): ScopeVerdict {
+export function checkScope(
+  scope: string[] | undefined,
+  outOfScope: string[] | undefined,
+  args: string[],
+  options: { hostArguments?: boolean } = {},
+): ScopeVerdict {
   if (!scope?.length && !outOfScope?.length) return { verdict: "no_restriction" };
 
-  const targets = extractTargets(args, tldsFromEntries([...(scope ?? []), ...(outOfScope ?? [])]));
+  const found = extractTargets(args, tldsFromEntries([...(scope ?? []), ...(outOfScope ?? [])]));
+  const targets = options.hostArguments ? [...new Set([...found, ...extractHostArguments(args)])] : found;
   if (targets.length === 0) return { verdict: "unknown" };
 
   const offending = targets.filter((t) => isTargetOutOfScope(scope, outOfScope, t));

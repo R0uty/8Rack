@@ -247,6 +247,9 @@ async function runMcpRecord(record: ExecutionRecord, onStarted?: (record: Execut
  * claims - a server could still name another tool "grep", but the server is one the operator configured.
  * Every other tool reaches targets over the network, so it always gets the full scope check. */
 export const WORKSPACE_TOOL_NAMES: ReadonlySet<string> = new Set(["read_file", "write_file", "list_directory", "search_files", "grep"]);
+/** Tools whose arguments are mostly hosts to contact - checked strictly even when a human approves them,
+ * because a bare "localhost:3001" or "@ns.evil.gg" on an approval card reads like a harmless argument. */
+export const HOST_ARGUMENT_TOOL_NAMES: ReadonlySet<string> = new Set(["curl", "http_request", "dig", "nslookup", "whois"]);
 const STDIN_TOOL_NAMES = new Set(["write_file"]);
 const STDIN_MARKER = / \(stdin: \d+ bytes\)$/;
 
@@ -263,8 +266,12 @@ const STDIN_MARKER = / \(stdin: \d+ bytes\)$/;
  * configured".
  */
 async function checkExecutionScope(missionId: string, toolId: string, args: string[]): Promise<string | undefined> {
-  const mcpName = getMcpTool(toolId)?.toolName;
+  const tool = getMcpTool(toolId);
+  const mcpName = tool?.toolName;
   if (mcpName !== undefined && WORKSPACE_TOOL_NAMES.has(mcpName)) return undefined;
+  // No human reads these arguments before they run, or the tool's whole job is reaching a host: every
+  // host-shaped argument must be in scope, not just the ones on a known TLD (scopeMatcher.ts).
+  const hostArguments = tool?.requiresApproval === false || (mcpName !== undefined && HOST_ARGUMENT_TOOL_NAMES.has(mcpName));
 
   let mission;
   try {
@@ -276,7 +283,7 @@ async function checkExecutionScope(missionId: string, toolId: string, args: stri
     return "Mission scope could not be checked - the mission record could not be loaded.";
   }
 
-  const verdict = checkScope(mission.scope, mission.outOfScope, args);
+  const verdict = checkScope(mission.scope, mission.outOfScope, args, { hostArguments });
   if (verdict.verdict === "out_of_scope") {
     await logActivity(missionId, "scope_blocked", `Execution blocked - target(s) outside scope: ${verdict.offending.join(", ")}`, {
       offending: verdict.offending,

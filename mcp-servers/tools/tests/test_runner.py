@@ -82,7 +82,7 @@ async def test_write_file_refuses_a_path_outside(settings):
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "arg",
-    ["-o../x", "--output=../x", "-T/etc/passwd", "@/etc/passwd", "-d@/proc/self/environ", "f=@/etc/passwd", "--data-binary=@/etc/x"],
+    ["-o../x", "--output=../x", "-T/etc/passwd", "@/etc/passwd", "-d@/proc/self/environ", "f=@/etc/passwd", "--data-binary=@/etc/x", "f@/etc/hostname", "x@../y"],
 )
 async def test_an_attached_or_at_path_outside_the_workspace_is_refused(settings, arg):
     with pytest.raises(ToolError, match="resolves outside the workspace root"):

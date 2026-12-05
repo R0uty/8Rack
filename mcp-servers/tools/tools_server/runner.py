@@ -41,8 +41,8 @@ def _looks_like_path(arg: str) -> bool:
 def _path_candidates(arg: str) -> list[str]:
     """Every part of an argument a tool might open as a file: the argument itself, the value of
     "--opt=value", the value attached to a short option ("-o../x"), and whatever follows curl's "@"
-    (read-this-file) marker, as "@file", "-d@file" or "name=@file". A URL's own "@" is its userinfo or
-    a query value, not a file."""
+    (read-this-file) marker, as "@file", "-d@file", "name=@file" or "name@file". A URL's own "@" is its
+    userinfo or a query value, not a file."""
 
     values = [arg]
     if arg.startswith("--") and "=" in arg:
@@ -52,10 +52,8 @@ def _path_candidates(arg: str) -> list[str]:
     for value in list(values):
         if "://" in value:
             continue
-        if value.startswith("@"):
-            values.append(value[1:])
-        elif "=@" in value:
-            values.append(value.split("=@", 1)[1])
+        # Whatever follows any "@": "@file", "-d@file", "name=@file", curl's "--variable name@file".
+        values.extend(value.split("@")[1:])
     return values
 
 

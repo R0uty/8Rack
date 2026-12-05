@@ -457,6 +457,24 @@ describe("mission scope enforcement", () => {
     expect(events.some((e) => e.type === "scope_blocked" && (e.meta?.offending as string[])?.includes("evil.com"))).toBe(true);
   });
 
+  it("checks every host-shaped argument of a tool that runs without approval", async () => {
+    const dig = serverTool("dig", { requiresApproval: false });
+    mockGetMcpTool.mockImplementation((id) => (id === dig.id ? dig : serverTools.find((t) => t.id === id)));
+    mockGetMission.mockResolvedValueOnce(fixtureMission({ scope: ["example.com"] }));
+    await expect(
+      requestExecution({ tool: "tools.dig", arguments: ["@ns.evil.gg", "example.com"], missionId: "proj-scope" }),
+    ).rejects.toThrow(OutOfScopeError);
+  });
+
+  it("checks every host-shaped argument of curl, even when it asks first", async () => {
+    const curl = serverTool("curl");
+    mockGetMcpTool.mockImplementation((id) => (id === curl.id ? curl : serverTools.find((t) => t.id === id)));
+    mockGetMission.mockResolvedValueOnce(fixtureMission({ scope: ["example.com"] }));
+    await expect(
+      requestExecution({ tool: "tools.curl", arguments: ["https://example.com", "localhost:3001/api"], missionId: "proj-scope" }),
+    ).rejects.toThrow(OutOfScopeError);
+  });
+
   it("blocks a request whose target is explicitly out of scope even without a scope allowlist", async () => {
     mockGetMission.mockResolvedValueOnce(fixtureMission({ outOfScope: ["evil.com"] }));
     await expect(

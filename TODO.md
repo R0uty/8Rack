@@ -5,6 +5,20 @@ Open work only. Each item was re-checked against the code on 2026-11-21, when th
 together with how every closed item was fixed. When you finish an item, delete it here and note the
 design change in `DEVELOPMENT.md` if there is one.
 
+## Security (audit of 2026-12-05)
+
+Details, proof and fixes are in `docs/security-audit-2026-12-05.md`. H1 and H2 are fixed (see
+`docs/history/development-3-mcp-and-review.md`).
+
+- [ ] **M1: the Kali container runs as root on the host network.** Add an unprivileged user and a bridge
+      network (publish 8767 on loopback), or firewall loopback from inside the container.
+- [ ] **M2: no-Origin requests drive the whole API.** Add a per-run secret header on state-changing
+      routes, or require `Origin` on non-GET requests.
+- [ ] **L1: npm audit advisories** (body-parser, qs, proxy-addr in the server; the rest dev tooling).
+- [ ] **L2: downloaded reports keep agent-chosen image URLs.** Rewrite images to links in agent-written
+      sections.
+- [ ] **Run `pip-audit` on both MCP servers** (not installed; not covered by the audit).
+
 ## Agent behaviour (seen in live runs)
 
 These are what an operator notices most. All were seen on `qwen2.5-coder:7b`, the 2026-11-21 run at

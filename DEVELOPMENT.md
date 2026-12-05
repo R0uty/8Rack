@@ -91,8 +91,14 @@ in control of what runs and against what.
   and argument checks apply step by step. Nothing a model wrote runs without a per-call approval.
 - **Scope is checked at request time and again at confirm time** (`checkExecutionScope`, using
   `scopeMatcher.ts`). Targets are pulled out of the arguments: hosts, IPs, CIDRs and URLs, with the
-  mission's own TLDs recognized, trailing dots trimmed, and IPv4-mapped IPv6 compared as IPv4. A target
-  outside scope gets a 403 and a `scope_blocked` activity event. A command with no identifiable target is
+  mission's own TLDs recognized, trailing dots trimmed, and IPv4-mapped IPv6 compared as IPv4. The
+  default reading only trusts a fixed list of TLDs, so dotted file names in a scanner's arguments aren't
+  taken for hosts. A tool that runs without approval, and the host-lookup tools (`HOST_ARGUMENT_TOOL_NAMES`:
+  curl, http_request, dig, nslookup, whois), get the strict reading as well
+  (`scopeMatcher.ts#extractHostArguments`): every whole argument shaped like a host is one, whatever its
+  TLD - `localhost`, `evil.gg`, dig's `@ns.evil.gg`, curl's bare `host:port/path` and a decimal IPv4
+  with a port. Before this (audit of 2026-12-05, H1), a no-approval http_request reached 8Rack's own
+  API on a mission scoped to `example.com`. A target outside scope gets a 403 and a `scope_blocked` activity event. A command with no identifiable target is
   refused under a scope allowlist, unless the tool's name on the server is in `WORKSPACE_TOOL_NAMES`
   (read_file, write_file, list_directory, search_files, grep: they only touch the tool server's
   workspace). That list is 8Rack's, not the server's. **Ports and paths in scope
@@ -421,15 +427,19 @@ in control of what runs and against what.
     - curl and http_request: `-K`/`--config` (also attached or bundled, as `-Kfile` or `-sK`) and
       changing `--proto`/`--proto-redir`; both always run with `--proto =http,https --proto-redir
       =http,https`, so a `file://` URL can't read the host's disk;
-    - http_request also refuses every option that sends a body, sets a method, uploads or writes a file
-      (`-X`, `-d`/`--data*`, `--json`, `-F`, `-T`, `-o`, `-O`...), because it runs without approval by
-      default: it only reads. curl, which asks first, takes them;
+    - curl and http_request also refuse what changes where curl connects or pulls files and environment
+      variables into a request: `--variable` and `--expand-*`, `-x`/`--proxy*`, `--preproxy`,
+      `--socks*`, `--connect-to`, `--resolve`, `--doh-url` and the unix-socket options;
+    - http_request runs without approval by default, so it takes an allowlist rather than a block list
+      (`catalog.py#_one_http_url`): exactly one `http://` or `https://` URL, plus `-H`, `-A`, `-I`, `-k`,
+      `-v`, `-s` and `--compressed`. No redirects (`-L`): an in-scope server could send the request
+      anywhere. A header can't start with `@`. curl, which asks first, takes the rest;
     - search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls`
       options.
 
     Path containment looks inside arguments too: the value of `--opt=value`, a value attached to a short
-    option (`-o../x`) and a file named after curl's `@` (`@file`, `-d@file`, `name=@file`) must all
-    resolve inside the workspace.
+    option (`-o../x`) and a file named after any `@` (`@file`, `-d@file`, `name=@file`, `name@file`)
+    must all resolve inside the workspace.
 
     write_file takes a second parameter, `content`, piped to `tee`'s stdin
     (`toolManager.ts#STDIN_TOOL_NAMES`). The content is required on both sides: an agent's write_file
