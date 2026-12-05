@@ -1,5 +1,5 @@
-import { getAgent } from "./agentManager.js";
-import { streamAgentChat } from "./chatService.js";
+import { getAgent } from "../../services/agentManager.js";
+import { streamAgentChat } from "../../services/chatService.js";
 import {
   buildToolsPreamble,
   claimsToolResult,
@@ -13,13 +13,13 @@ import {
   writtenRecordIn,
   EXAMPLE_PLACEHOLDERS,
   VALIDATOR_AGENT_ID,
-} from "./orchestrator.js";
-import { reconObjective, validatorObjective, webAnalyzerObjective } from "./factoryDirector.js";
-import { quotedIn } from "./reportEvidence.js";
-import type { ChatMessage } from "../types/ollama.js";
-import type { Mission } from "../types/mission.js";
-import type { Finding, FindingSeverity } from "../types/finding.js";
-import { toolNamesWhere } from "./toolProfiles.js";
+} from "../../services/orchestrator.js";
+import { reconObjective, validatorObjective, webAnalyzerObjective } from "../../services/factoryDirector.js";
+import { quotedIn } from "../../services/reportEvidence.js";
+import type { ChatMessage } from "../../types/ollama.js";
+import type { Mission } from "../../types/mission.js";
+import type { Finding, FindingSeverity } from "../../types/finding.js";
+import { toolNamesWhere } from "../../services/toolProfiles.js";
 
 /**
  * The tool-call compliance harness: how often does a model answer an agent's real opening objective with

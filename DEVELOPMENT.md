@@ -577,7 +577,7 @@ in control of what runs and against what.
   so it never approves a scan on its own. The agent is a real model, so a run where it answers
   without using the tool fails stage 6; run it again before calling that a regression.
 - `cd backend && npm run compliance -- [--models a,b] [--samples N] [--scenarios id,id] [--json out.json]
-  [--verbose]` (`services/toolCallCompliance.ts`, CLI in `src/cli/`) measures how well a model follows
+  [--verbose]` (`src/cli/compliance/harness.ts`, with its tests beside it; the entry point is `src/cli/toolCallCompliance.ts`) measures how well a model follows
   the tool-call convention. It needs Ollama, not the backend. It asks for model replies only: no tool
   runs, nothing is recorded, and no mission data is touched.
 

@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getAgent } from "./agentManager.js";
-import { streamAgentChat } from "./chatService.js";
-import { classifyReply, EXAMPLE_MARKERS, formatSummaries, offeredTools, runCompliance, scenarioToolOutput, SCENARIOS, summarize } from "./toolCallCompliance.js";
-import type { AgentWithStatus } from "../types/agent.js";
-import type { ChatResponseChunk } from "../types/ollama.js";
+import { getAgent } from "../../services/agentManager.js";
+import { streamAgentChat } from "../../services/chatService.js";
+import { classifyReply, EXAMPLE_MARKERS, formatSummaries, offeredTools, runCompliance, scenarioToolOutput, SCENARIOS, summarize } from "./harness.js";
+import type { AgentWithStatus } from "../../types/agent.js";
+import type { ChatResponseChunk } from "../../types/ollama.js";
 
-vi.mock("./agentManager.js", () => ({ getAgent: vi.fn() }));
-vi.mock("./chatService.js", () => ({ streamAgentChat: vi.fn() }));
-vi.mock("./missionStore.js", () => ({
+vi.mock("../../services/agentManager.js", () => ({ getAgent: vi.fn() }));
+vi.mock("../../services/chatService.js", () => ({ streamAgentChat: vi.fn() }));
+vi.mock("../../services/missionStore.js", () => ({
   listMissionIds: vi.fn(async () => []),
   readMissionJson: vi.fn(async () => []),
   writeMissionJson: vi.fn(async () => undefined),
@@ -116,7 +116,7 @@ describe("SCENARIOS", () => {
 
 describe("EXAMPLE_MARKERS", () => {
   it("are all still in the validator's real preamble", async () => {
-    const { buildToolsPreamble } = await import("./orchestrator.js");
+    const { buildToolsPreamble } = await import("../../services/orchestrator.js");
     const preamble = await buildToolsPreamble("vulnerability-validator", undefined, "00000000-0000-4000-8000-000000000001", {
       hasFindings: false,
       hasTechnologies: false,

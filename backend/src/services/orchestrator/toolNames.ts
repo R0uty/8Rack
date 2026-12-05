@@ -69,7 +69,7 @@ export const RECORDING_TOOLS = new Set([CREATE_FINDING_TOOL, UPSERT_ASSET_TOOL, 
  * reflected XSS on /search?q), and a 7b validator recorded that example's notes word for word as its
  * verdict on an exposed .env file. Placeholders show the format without content worth copying, and a
  * recording call that still carries one is refused (copiedExamplePlaceholder) - the compliance harness
- * counts the same strings (toolCallCompliance.ts).
+ * counts the same strings (cli/compliance/harness.ts).
  */
 export const EXAMPLE_PLACEHOLDERS = {
   title: "what the tool output shows, in a few words",

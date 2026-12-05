@@ -1,14 +1,14 @@
 /**
  * npm run compliance -- [--models a,b] [--samples N] [--scenarios id,id] [--json out.json] [--verbose]
  *
- * Runs the tool-call compliance harness (services/toolCallCompliance.ts) against the local Ollama and
+ * Runs the tool-call compliance harness (cli/compliance/harness.ts) against the local Ollama and
  * prints one row per scenario and model. Only model replies are requested: no tool runs, nothing is
  * recorded, and no mission data is read or written. Needs Ollama running; the dev server doesn't.
  */
 import { writeFile } from "node:fs/promises";
 import { loadAgents } from "../services/agentManager.js";
 import { loadMcpToolOverridesFromDisk, refreshServers as refreshMcpServers } from "../services/mcpClient.js";
-import { formatSummaries, runCompliance, SCENARIOS, summarize } from "../services/toolCallCompliance.js";
+import { formatSummaries, runCompliance, SCENARIOS, summarize } from "./compliance/harness.js";
 
 function option(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
