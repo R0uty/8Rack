@@ -1,8 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerScanProfile } from "../extensions/scannerRegistry.js";
-import { registerExecTool } from "./toolManager.js";
 import { cancelScanRun, createScanRun, getScan, listScans, loadScansFromDisk, previewScan } from "./scanRunner.js";
 import { listMissionIds, readMissionJson } from "./missionStore.js";
+import { callMcpTool, getMcpTool, listMcpTools, type McpTool } from "./mcpClient.js";
 import {
   InvalidScanStateError,
   InvalidScanTargetError,
@@ -10,7 +10,6 @@ import {
   ScanRunNotFoundError,
   ScanTargetRequiredError,
 } from "./errors.js";
-import type { ExecTool } from "../types/execTool.js";
 import type { ScanEvent } from "./scanRunner.js";
 
 vi.mock("./missionStore.js", () => ({
@@ -20,37 +19,49 @@ vi.mock("./missionStore.js", () => ({
   writeMissionRecord: vi.fn(async () => undefined),
   readMissionRecord: vi.fn(async () => undefined),
 }));
+vi.mock("./mcpClient.js", () => ({
+  listMcpTools: vi.fn(() => []),
+  getMcpTool: vi.fn(),
+  callMcpTool: vi.fn(),
+}));
 
-const echoTool: ExecTool = {
-  id: "scan-echo-tool",
-  name: "Scan Echo Tool",
-  description: "Runs a Node script for testing.",
-  category: "os",
-  executable: process.execPath,
-  defaultArguments: ["-e"],
-  timeout: 5000,
+/** Scan steps name a tool by its name on the tool server; these stand in for the server's tools. */
+const tool = (toolName: string, overrides: Partial<McpTool> = {}): McpTool => ({
+  id: `tools.${toolName}`,
+  serverId: "tools",
+  toolName,
+  description: "",
   enabled: true,
-  requiresConfirmation: true,
-  parser: "text",
-  icon: "🧪",
-};
+  requiresApproval: true,
+  installed: true,
+  ...overrides,
+});
+let serverTools: McpTool[] = [];
 
-const failTool: ExecTool = { ...echoTool, id: "scan-fail-tool" };
-const slowTool: ExecTool = { ...echoTool, id: "scan-slow-tool" };
+const ok = (stdout: string) => ({ success: true, stdout, stderr: "", exitCode: 0, timedOut: false, truncated: false });
+
+beforeEach(() => {
+  serverTools = [tool("scan_echo"), tool("scan_fail"), tool("scan_slow")];
+  vi.mocked(listMcpTools).mockImplementation(() => serverTools);
+  vi.mocked(getMcpTool).mockImplementation((id) => serverTools.find((t) => t.id === id));
+  vi.mocked(callMcpTool).mockImplementation(async (_server, name, args, signal) => {
+    if (name === "scan_fail") return { ...ok(""), success: false, exitCode: 1 };
+    if (name === "scan_slow") {
+      await new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    }
+    return ok(args.join(" "));
+  });
+});
 
 beforeAll(() => {
-  registerExecTool(echoTool);
-  registerExecTool(failTool);
-  registerExecTool(slowTool);
-
   registerScanProfile({
     id: "test-profile",
     name: "Test Profile",
     description: "A two-step test profile.",
     icon: "🧪",
     steps: [
-      { toolId: echoTool.id, arguments: ["process.stdout.write('scanning {target}')"] },
-      { toolId: echoTool.id, arguments: ["process.stdout.write('step two on {target}')"], label: "Step Two" },
+      { toolId: "scan_echo", arguments: ["scanning", "{target}"] },
+      { toolId: "scan_echo", arguments: ["step", "two", "on", "{target}"], label: "Step Two" },
     ],
   });
 
@@ -60,8 +71,8 @@ beforeAll(() => {
     description: "First step fails, second still runs.",
     icon: "🧪",
     steps: [
-      { toolId: failTool.id, arguments: ["process.exit(1)"] },
-      { toolId: echoTool.id, arguments: ["process.stdout.write('still ran')"] },
+      { toolId: "scan_fail", arguments: ["{target}"] },
+      { toolId: "scan_echo", arguments: ["still", "ran"] },
     ],
   });
 
@@ -71,8 +82,8 @@ beforeAll(() => {
     description: "A long-running first step, cancellable.",
     icon: "🧪",
     steps: [
-      { toolId: slowTool.id, arguments: ["setTimeout(() => {}, 5000)"] },
-      { toolId: echoTool.id, arguments: ["process.stdout.write('never reached')"] },
+      { toolId: "scan_slow", arguments: ["{target}"] },
+      { toolId: "scan_echo", arguments: ["never", "reached"] },
     ],
   });
 });
@@ -82,9 +93,39 @@ describe("previewScan", () => {
     const preview = previewScan("test-profile", "example.com");
     expect(preview.target).toBe("example.com");
     expect(preview.steps).toHaveLength(2);
-    expect(preview.steps[0].resolvedCommand).toContain("scanning example.com");
+    expect(preview.steps[0].resolvedCommand).toBe("[mcp:tools] scan_echo scanning example.com");
+    expect(preview.steps[0].toolId).toBe("tools.scan_echo");
     expect(preview.steps[1].label).toBe("Step Two");
     expect(preview.steps.every((s) => s.available)).toBe(true);
+  });
+
+  it("marks a step whose tool is disabled, not installed or not on any tool server", () => {
+    serverTools = [tool("scan_echo", { enabled: false }), tool("scan_fail", { installed: false })];
+    registerScanProfile({
+      id: "unavailable-profile",
+      name: "Unavailable",
+      description: "",
+      icon: "",
+      steps: [
+        { toolId: "scan_echo", arguments: ["{target}"] },
+        { toolId: "scan_fail", arguments: ["{target}"] },
+        { toolId: "scan_missing", arguments: ["{target}"] },
+      ],
+    });
+
+    const preview = previewScan("unavailable-profile", "example.com");
+
+    expect(preview.steps.map((s) => s.available)).toEqual([false, false, false]);
+    expect(preview.steps[2].resolvedCommand).toBe("scan_missing (not on a tool server)");
+  });
+
+  it("says no tool server is online rather than that each tool is missing", () => {
+    serverTools = [];
+
+    const preview = previewScan("test-profile", "example.com");
+
+    expect(preview.steps.every((s) => !s.available)).toBe(true);
+    expect(preview.steps[0].resolvedCommand).toBe("scan_echo (no tool server online)");
   });
 
   it("throws for an unknown profile", () => {
@@ -109,6 +150,7 @@ describe("createScanRun", () => {
     expect(run.status).toBe("completed");
     expect(run.steps.map((s) => s.status)).toEqual(["completed", "completed"]);
     expect(run.steps[0].executionId).toBeDefined();
+    expect(callMcpTool).toHaveBeenCalledWith("tools", "scan_echo", ["scanning", "example.com"], expect.any(AbortSignal), undefined);
 
     const eventTypes = events.map((e) => e.type);
     expect(eventTypes[0]).toBe("scan");

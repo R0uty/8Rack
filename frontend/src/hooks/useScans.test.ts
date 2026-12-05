@@ -158,7 +158,6 @@ describe("useScans", () => {
     mockCreateScan.mockImplementation(async (_missionId, _profileId, _target, onEvent) => {
       onEvent({ type: "scan", scan: fixtureRun() });
       onEvent({ type: "step", step: runningStep });
-      onEvent({ type: "output", toolId: "dig", stream: "stdout", data: "answer section..." });
       onEvent({ type: "step", step: doneStep });
       return finished;
     });
@@ -177,7 +176,6 @@ describe("useScans", () => {
     expect(result.current.preview).toBeNull();
     expect(result.current.run).toEqual(finished);
     expect(result.current.run?.steps[0].status).toBe("completed");
-    expect(result.current.liveOutput).toEqual([{ stream: "stdout", data: "answer section..." }]);
     expect(result.current.scans).toEqual([finished]);
     expect(result.current.running).toBe(false);
   });
@@ -313,7 +311,6 @@ describe("useScans", () => {
     act(() => result.current.reset());
 
     expect(result.current.run).toBeNull();
-    expect(result.current.liveOutput).toEqual([]);
     expect(result.current.preview).toBeNull();
     expect(result.current.error).toBeNull();
   });

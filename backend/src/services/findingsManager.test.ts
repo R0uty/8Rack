@@ -22,7 +22,7 @@ import { queryNvd } from "./cveLookup.js";
 import { FindingNotFoundError } from "./errors.js";
 import { listMissionIds, readMissionJson } from "./missionStore.js";
 import { listActivity } from "./activityLog.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { Finding } from "../types/finding.js";
 
 vi.mock("./cveLookup.js", () => ({ queryNvd: vi.fn() }));

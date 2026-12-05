@@ -1,8 +1,10 @@
-import { getExecTool, listExecutions } from "./toolManager.js";
+import { listExecutions } from "./toolManager.js";
+import { getMcpTool } from "./mcpClient.js";
+import { env } from "../config/env.js";
 import { getTask, type OrchestratorTask } from "./orchestrator.js";
 import { listWorkOrders, workOrderNeedsGuidance } from "./workOrderManager.js";
 import { extractTargets } from "./scopeMatcher.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { WorkOrder } from "../types/workOrder.js";
 
 /** The work order an item belongs to, with only what a card shows. */
@@ -99,12 +101,13 @@ export function getMissionAttention(missionId: string): MissionAttention {
     });
 
   const toItem = (execution: ExecutionRecord): ApprovalItem => {
-    const tool = getExecTool(execution.toolId);
+    const tool = getMcpTool(execution.toolId);
     const wo = orderFor(execution.id);
     const task = wo ? tasks.get(wo.id) : undefined;
     return {
       execution,
-      tool: tool && { name: tool.name, description: tool.description, timeoutMs: tool.timeout },
+      // The tool server enforces each tool's own timeout; this is 8Rack's cap on any one call.
+      tool: tool && { name: tool.toolName, description: tool.description, timeoutMs: env.mcpToolTimeoutMs },
       targets: extractTargets(execution.arguments),
       workOrder: wo && summarize(wo),
       // The prose only belongs to this request while it's the one the task is paused on.

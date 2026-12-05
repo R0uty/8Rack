@@ -3,15 +3,10 @@ import { useRefreshOnChange } from "./useMissionEvents";
 import { cancelScan, createScan, fetchScanProfiles, fetchScans, previewScan } from "../services/scannersApi";
 import type { ScanPreview, ScanProfile, ScanRun } from "../types/scanner";
 
-export interface LiveScanOutputChunk {
-  stream: "stdout" | "stderr";
-  data: string;
-}
-
 /**
  * Drives the Scan Profiles feature (see backend/src/services/scanRunner.ts): load the built-in
  * profile roster + this mission's scan history, preview a profile resolved against a target, then
- * run it end to end with live step/output progress. One confirmation (the preview step) covers the
+ * run it end to end with live step progress. One confirmation (the preview step) covers the
  * whole chained run — see DEVELOPMENT.md's "Safety model" for why, unlike the
  * Orchestrator's per-tool-call approval. Mission-scoped, mirrors useTools.ts's conventions.
  */
@@ -19,7 +14,6 @@ export function useScans(missionId: string | null) {
   const [profiles, setProfiles] = useState<ScanProfile[]>([]);
   const [scans, setScans] = useState<ScanRun[]>([]);
   const [run, setRun] = useState<ScanRun | null>(null);
-  const [liveOutput, setLiveOutput] = useState<LiveScanOutputChunk[]>([]);
   const [preview, setPreview] = useState<ScanPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [previewing, setPreviewing] = useState(false);
@@ -83,7 +77,6 @@ export function useScans(missionId: string | null) {
     setRunning(true);
     setError(null);
     setRun(null);
-    setLiveOutput([]);
     setPreview(null);
     nextStepIndexRef.current = 0;
 
@@ -97,7 +90,6 @@ export function useScans(missionId: string | null) {
         }
         if (event.type === "step") {
           if (missionIdRef.current !== missionId) return;
-          if (event.step.status === "running") setLiveOutput([]);
           const idx = nextStepIndexRef.current;
           setRun((prev) => {
             if (!prev) return prev;
@@ -107,10 +99,7 @@ export function useScans(missionId: string | null) {
             return { ...prev, steps };
           });
           if (event.step.status !== "running") nextStepIndexRef.current += 1;
-          return;
         }
-        if (missionIdRef.current === missionId)
-          setLiveOutput((prev) => [...prev, { stream: event.stream, data: event.data }]);
       });
       if (missionIdRef.current !== missionId) return;
       setRun(finished);
@@ -136,7 +125,6 @@ export function useScans(missionId: string | null) {
 
   const reset = useCallback(() => {
     setRun(null);
-    setLiveOutput([]);
     setPreview(null);
     setError(null);
   }, []);
@@ -147,7 +135,6 @@ export function useScans(missionId: string | null) {
     profiles,
     scans,
     run,
-    liveOutput,
     preview,
     loading,
     previewing,

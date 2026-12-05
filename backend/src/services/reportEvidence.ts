@@ -1,5 +1,5 @@
 import type { Finding } from "../types/finding.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 /**
  * The part of a report no model gets to write. A local model asked for evidence writes convincing

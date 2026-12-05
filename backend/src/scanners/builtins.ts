@@ -1,13 +1,11 @@
 import type { ScanProfile } from "../types/scanner.js";
 
 /**
- * The built-in scan profile roster — each step's `toolId` must match a registered ExecTool (see
- * tools/exec/builtins.ts). "{target}" is substituted with the run's target verbatim (no per-tool
- * normalization between hostname/URL/IP forms), same as a human typing the same target into each
- * tool manually via the Workbench. Steps deliberately omit flags already baked into a tool's own
- * `defaultArguments` (e.g. "-silent" on httpx/katana/nuclei/subfinder) — toolManager's
- * buildResolvedCommand concatenates defaultArguments + these arguments, so repeating one here
- * would just duplicate it on the actual command line.
+ * The built-in scan profile roster. Each step's `toolId` is a tool's name on the tool server
+ * (`mcp-servers/tools`, e.g. "nmap"); scanRunner resolves it to the enabled `<server>.<tool>`.
+ * "{target}" is substituted with the run's target verbatim (no per-tool normalization between
+ * hostname/URL/IP forms). The tool server adds no default flags for these tools, so steps carry
+ * "-silent" themselves where the parsers expect it (httpx/katana/nuclei/subfinder).
  */
 export const builtinScanProfiles: ScanProfile[] = [
   {
@@ -18,7 +16,7 @@ export const builtinScanProfiles: ScanProfile[] = [
     steps: [
       { toolId: "dig", arguments: ["{target}"] },
       { toolId: "whois", arguments: ["{target}"] },
-      { toolId: "httpx", arguments: ["-u", "{target}"] },
+      { toolId: "httpx", arguments: ["-silent", "-u", "{target}"] },
     ],
   },
   {
@@ -27,9 +25,8 @@ export const builtinScanProfiles: ScanProfile[] = [
     description: "Passive subdomain enumeration followed by a liveness probe of the target.",
     icon: "🌱",
     steps: [
-      { toolId: "subfinder", arguments: ["-d", "{target}"] },
-      { toolId: "amass", arguments: ["enum", "-passive", "-d", "{target}"] },
-      { toolId: "httpx", arguments: ["-u", "{target}"] },
+      { toolId: "subfinder", arguments: ["-silent", "-d", "{target}"] },
+      { toolId: "httpx", arguments: ["-silent", "-u", "{target}"] },
     ],
   },
   {
@@ -38,9 +35,9 @@ export const builtinScanProfiles: ScanProfile[] = [
     description: "Probe, crawl, and run template-based vulnerability checks against a web target.",
     icon: "🕸️",
     steps: [
-      { toolId: "httpx", arguments: ["-u", "{target}"] },
-      { toolId: "katana", arguments: ["-u", "{target}"] },
-      { toolId: "nuclei", arguments: ["-u", "{target}"] },
+      { toolId: "httpx", arguments: ["-silent", "-u", "{target}"] },
+      { toolId: "katana", arguments: ["-silent", "-u", "{target}"] },
+      { toolId: "nuclei", arguments: ["-silent", "-u", "{target}"] },
     ],
   },
   {
@@ -50,7 +47,7 @@ export const builtinScanProfiles: ScanProfile[] = [
     icon: "🛰️",
     steps: [
       { toolId: "nmap", arguments: ["-sV", "-p-", "-T4", "{target}"] },
-      { toolId: "httpx", arguments: ["-u", "{target}"] },
+      { toolId: "httpx", arguments: ["-silent", "-u", "{target}"] },
     ],
   },
 ];

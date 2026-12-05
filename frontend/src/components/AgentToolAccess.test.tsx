@@ -1,24 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { AgentToolAccess } from "./AgentToolAccess";
-import type { ExecToolWithStatus } from "../types/execTool";
+import type { McpToolInfo } from "../types/mcp";
 
-function fixtureTool(overrides: Partial<ExecToolWithStatus> = {}): ExecToolWithStatus {
-  return {
-    id: "nmap",
-    name: "Nmap",
-    description: "",
-    category: "recon",
-    executable: "nmap",
-    defaultArguments: [],
-    timeout: 1000,
-    enabled: true,
-    requiresConfirmation: true,
-    parser: "text",
-    icon: "",
-    availability: "available",
-    ...overrides,
-  };
+function fixtureTool(overrides: Partial<McpToolInfo> = {}): McpToolInfo {
+  return { id: "tools.nmap", name: "nmap", description: "", enabled: true, requiresApproval: true, installed: true, ...overrides };
 }
 
 describe("AgentToolAccess", () => {
@@ -30,14 +16,14 @@ describe("AgentToolAccess", () => {
   it("splits tools into allowed/restricted by the agent's execTools allowlist", () => {
     render(
       <AgentToolAccess
-        agent={{ execTools: ["nmap"] }}
-        tools={[fixtureTool({ id: "nmap", name: "Nmap" }), fixtureTool({ id: "bash", name: "Bash" })]}
+        agent={{ execTools: ["tools.nmap"] }}
+        tools={[fixtureTool(), fixtureTool({ id: "tools.curl", name: "curl" })]}
       />,
     );
     expect(screen.getByText("Allowed (1)")).toBeInTheDocument();
-    expect(screen.getByText("Nmap")).toBeInTheDocument();
+    expect(screen.getByText("tools.nmap")).toBeInTheDocument();
     expect(screen.getByText("Restricted (1)")).toBeInTheDocument();
-    expect(screen.getByText("Bash")).toBeInTheDocument();
+    expect(screen.getByText("tools.curl")).toBeInTheDocument();
   });
 
   it("treats an empty execTools array as no tools allowed", () => {

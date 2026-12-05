@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import type { AgentConfigWarning, AgentWithStatus } from "../types/agent";
-import type { ExecToolWithStatus } from "../types/execTool";
+import type { McpToolInfo } from "../types/mcp";
 import { iconFor } from "../lib/icons";
 import { AgentToolAccess } from "./AgentToolAccess";
 import { Button, GlassPanel, IconButton, SkeletonRows, StatusDot, Notice } from "./ui";
@@ -11,7 +11,7 @@ interface AgentsViewProps {
   loading: boolean;
   error: string | null;
   warnings: AgentConfigWarning[];
-  execTools: ExecToolWithStatus[];
+  execTools: McpToolInfo[];
   onRefresh: () => void;
   onCreateAgent: () => void;
   onEditAgent: (agent: AgentWithStatus) => void;

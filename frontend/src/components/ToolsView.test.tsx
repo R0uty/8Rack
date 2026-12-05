@@ -5,7 +5,6 @@ import { ToolsView } from "./ToolsView";
 import { useTools } from "../hooks/useTools";
 
 vi.mock("../hooks/useTools", () => ({ useTools: vi.fn() }));
-vi.mock("./ToolRegistry", () => ({ ToolRegistry: () => <div data-testid="tool-registry" /> }));
 vi.mock("./ExecutionHistoryPanel", () => ({ ExecutionHistoryPanel: () => <div data-testid="execution-history" /> }));
 vi.mock("./KnowledgeBasePanel", () => ({ KnowledgeBasePanel: () => <div data-testid="knowledge-base" /> }));
 vi.mock("./McpServersPanel", () => ({ McpServersPanel: () => <div data-testid="mcp-servers" /> }));
@@ -14,7 +13,7 @@ vi.mock("./ScannerPanel", () => ({ ScannerPanel: () => <div data-testid="scanner
 const mission = { id: "m1", name: "Test Mission", notes: "", createdAt: 1 };
 
 function setup() {
-  vi.mocked(useTools).mockReturnValue({ tools: [], executions: [], loading: false, error: null, refresh: vi.fn(), toggleTool: vi.fn() });
+  vi.mocked(useTools).mockReturnValue({ executions: [], loading: false, error: null, refresh: vi.fn() });
 }
 
 describe("ToolsView", () => {
@@ -22,11 +21,12 @@ describe("ToolsView", () => {
     setup();
     render(<ToolsView agents={[]} mission={mission} />);
     expect(screen.getByTestId("scanner-panel")).toBeVisible();
-    expect(screen.getByTestId("tool-registry").parentElement).toHaveClass("hidden");
+    expect(screen.getByTestId("mcp-servers").parentElement).toHaveClass("hidden");
+    expect(screen.queryByRole("button", { name: "Registry" })).not.toBeInTheDocument();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Registry" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "MCP servers" }));
 
-    expect(screen.getByTestId("tool-registry").parentElement).not.toHaveClass("hidden");
+    expect(screen.getByTestId("mcp-servers").parentElement).not.toHaveClass("hidden");
     expect(screen.getByTestId("scanner-panel").parentElement).toHaveClass("hidden");
   });
 
@@ -37,10 +37,10 @@ describe("ToolsView", () => {
     expect(screen.getByTestId("scanner-panel")).toBeInTheDocument();
   });
 
-  it("still lists tools and the knowledge base with no mission, which aren't mission-scoped", () => {
+  it("still lists the tool servers and the knowledge base with no mission, which aren't mission-scoped", () => {
     setup();
     render(<ToolsView agents={[]} mission={null} />);
-    expect(screen.getByTestId("tool-registry")).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-servers")).toBeInTheDocument();
     expect(screen.getByTestId("knowledge-base")).toBeInTheDocument();
     expect(screen.queryByTestId("scanner-panel")).not.toBeInTheDocument();
   });

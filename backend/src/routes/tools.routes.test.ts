@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startTestServer, type TestServer } from "../test-utils/httpHarness.js";
 import { getMission } from "../services/missionManager.js";
-import { getExecution, rejectExecution, requestExecution, setToolEnabled } from "../services/toolManager.js";
+import { getExecution, rejectExecution, requestExecution } from "../services/toolManager.js";
 import { resumeAfterExecution } from "../services/missionRunner.js";
 import { ExecutionNotFoundError, OutOfScopeError } from "../services/errors.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 vi.mock("../services/missionManager.js", () => ({
   getMission: vi.fn(),
@@ -15,12 +15,9 @@ vi.mock("../services/toolManager.js", () => ({
   cancelExecution: vi.fn(),
   confirmExecution: vi.fn(),
   getExecution: vi.fn(),
-  getExecTool: vi.fn(),
-  listExecToolsWithStatus: vi.fn(() => []),
   listExecutions: vi.fn(() => []),
   rejectExecution: vi.fn(),
   requestExecution: vi.fn(),
-  setToolEnabled: vi.fn(),
 }));
 vi.mock("../services/missionRunner.js", () => ({
   getRunState: vi.fn(),
@@ -83,8 +80,8 @@ describe("/api/tools", () => {
     expect((await server.request("POST", "/api/tools/executions/nope/reject")).status).toBe(404);
   });
 
-  it("only accepts a boolean for enabled", async () => {
-    expect((await server.request("PATCH", "/api/tools/nmap", { enabled: "yes" })).status).toBe(400);
-    expect(setToolEnabled).not.toHaveBeenCalled();
+  it("no longer lists or switches local tools - that is /api/mcp", async () => {
+    expect((await server.request("GET", "/api/tools")).status).toBe(404);
+    expect((await server.request("PATCH", "/api/tools/nmap", { enabled: false })).status).toBe(404);
   });
 });

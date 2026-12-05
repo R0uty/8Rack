@@ -1,17 +1,17 @@
 import { Check, X } from "lucide-react";
 import type { Agent } from "../types/agent";
-import type { ExecToolWithStatus } from "../types/execTool";
+import type { McpToolInfo } from "../types/mcp";
 
 interface AgentToolAccessProps {
   agent: Pick<Agent, "execTools">;
-  tools: ExecToolWithStatus[];
+  /** The enabled tools on the tool servers. */
+  tools: McpToolInfo[];
 }
 
 /**
  * Compact "allowed vs. restricted" list for one agent's Orchestrator tool access
- * (Agent.execTools, enforced server-side in orchestrator.ts - see CLAUDE.md's "Two tool-calling
- * mechanisms"). `execTools === undefined` means unrestricted (every tool allowed); an empty array
- * means none. Reused inside AgentEditor (live preview while editing) and AgentsView (browsing).
+ * (Agent.execTools - `<server>.<tool>` ids, enforced server-side in orchestrator.ts).
+ * `execTools === undefined` means unrestricted (every enabled tool allowed); an empty array means none. Reused inside AgentEditor (live preview while editing) and AgentsView (browsing).
  */
 export function AgentToolAccess({ agent, tools }: AgentToolAccessProps) {
   if (agent.execTools === undefined) {
@@ -38,7 +38,7 @@ export function AgentToolAccess({ agent, tools }: AgentToolAccessProps) {
           {allowed.map((t) => (
             <li key={t.id} className="flex items-center gap-1.5 text-xs text-text">
               <Check size={12} className="shrink-0 text-primary" />
-              <span className="truncate">{t.name}</span>
+              <span className="truncate font-mono">{t.id}</span>
             </li>
           ))}
         </ul>
@@ -52,7 +52,7 @@ export function AgentToolAccess({ agent, tools }: AgentToolAccessProps) {
           {restricted.map((t) => (
             <li key={t.id} className="flex items-center gap-1.5 text-xs text-muted">
               <X size={12} className="shrink-0 text-critical" />
-              <span className="truncate">{t.name}</span>
+              <span className="truncate font-mono">{t.id}</span>
             </li>
           ))}
         </ul>

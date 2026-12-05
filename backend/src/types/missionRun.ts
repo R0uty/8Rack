@@ -30,6 +30,4 @@ export type MissionStreamEvent =
   /** A mission-scoped store was written: re-read that resource. `resource` is the store's file name
    * without ".json" (work-orders, executions, findings, assets, activity, orchestrator-tasks,
    * reports, scans, mission). */
-  | { type: "changed"; resource: string }
-  /** Live output of an approved tool run. */
-  | { type: "execution_output"; executionId: string; stream: "stdout" | "stderr"; data: string };
+  | { type: "changed"; resource: string };

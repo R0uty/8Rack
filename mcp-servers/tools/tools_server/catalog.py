@@ -36,6 +36,12 @@ class CommandSpec:
     # files here, or pull data out of the target - a human approves each call, but an approval card
     # full of flags is easy to wave through, and none of these are needed to find or show a bug.
     blocked_args: tuple[str, ...] = ()
+    # Single-letter options refused however they're written - "-K x", "-Kx", or bundled as "-sK" - for
+    # tools that parse short options getopt-style (curl). blocked_args alone only sees "-K" on its own.
+    blocked_short_flags: str = ""
+    # The name of an extra string parameter whose value is piped to the command's stdin (write_file's
+    # "content"). None for every tool that takes only args - their stdin is closed.
+    stdin_param: str | None = None
 
 
 def validate_catalog(catalog: tuple[CommandSpec, ...]) -> None:
@@ -53,13 +59,21 @@ def validate_catalog(catalog: tuple[CommandSpec, ...]) -> None:
         for flag in spec.blocked_args:
             if not flag:
                 raise CatalogError(f"Tool {spec.id!r} has an empty blocked argument.")
+        if not all(c.isascii() and c.isalnum() for c in spec.blocked_short_flags):
+            raise CatalogError(f"Tool {spec.id!r} has a blocked short flag that isn't a letter or digit.")
+        if spec.stdin_param is not None and (spec.stdin_param == "args" or not TOOL_ID_RE.match(spec.stdin_param)):
+            raise CatalogError(f"Tool {spec.id!r} has an invalid stdin parameter name {spec.stdin_param!r}.")
 
 
 def blocked_arg(spec: CommandSpec, args: list[str]) -> str | None:
     """The first argument the spec refuses, or None. "--os-shell" and "--os-shell=x" both match
-    "--os-shell"; "--os-shellx" doesn't."""
+    "--os-shell"; "--os-shellx" doesn't. A single-dash argument holding any of blocked_short_flags
+    matches too ("-sKcfg" is -s plus -K cfg to curl)."""
 
     for arg in args:
+        if spec.blocked_short_flags and arg.startswith("-") and not arg.startswith("--"):
+            if any(c in spec.blocked_short_flags for c in arg[1:]):
+                return arg
         for flag in spec.blocked_args:
             if arg == flag or arg.startswith(flag + "="):
                 return arg
@@ -68,6 +82,17 @@ def blocked_arg(spec: CommandSpec, args: list[str]) -> str | None:
 
 def _args_hint(example: str) -> str:
     return f" args is the argv after the fixed command, e.g. {example}."
+
+
+_CURL_PROTOCOLS = ("--proto", "=http,https", "--proto-redir", "=http,https")
+_CURL_BLOCKED = ("-K", "--config", "--proto", "--proto-redir")
+# http_request runs without approval by default (a passive lookup), so it only reads: no method, body,
+# upload or output file. Anything else is the curl tool, which asks first.
+_HTTP_REQUEST_BLOCKED = _CURL_BLOCKED + (
+    "--request", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--json",
+    "--form", "--form-string", "--upload-file", "--output", "--output-dir", "--remote-name",
+    "--remote-name-all", "--create-dirs",
+)
 
 
 # The default roster - recon/scanning tools that belong on a scanning host. None of these need to be
@@ -239,6 +264,71 @@ DEFAULT_CATALOG: tuple[CommandSpec, ...] = (
         executable="sslscan",
         default_args=("--no-colour",),
         timeout_s=120,
+    ),
+    # HTTP, DNS and the workspace file tools (moved from 8Rack's local executor, 2026-12-05). curl only
+    # speaks http(s), for the first request and any redirect, so a file:// URL never reads this host's
+    # disk; -K/--config would read a file of arbitrary further options.
+    CommandSpec(
+        id="http_request",
+        description="One HTTP(S) GET/HEAD request with the response headers shown and a 15s cap (curl). "
+        "It only reads: methods, bodies, uploads and output files are refused - use curl for those." + _args_hint('["https://example.com"]'),
+        executable="curl",
+        default_args=_CURL_PROTOCOLS + ("-s", "-i", "--max-time", "15"),
+        timeout_s=20,
+        blocked_args=_HTTP_REQUEST_BLOCKED,
+        blocked_short_flags="KXdFTOo",
+    ),
+    CommandSpec(
+        id="curl",
+        description="HTTP(S) client (curl) for requests http_request can't express - methods, headers, bodies."
+        + _args_hint('["-s", "-X", "POST", "-d", "a=1", "https://example.com/form"]'),
+        executable="curl",
+        default_args=_CURL_PROTOCOLS,
+        timeout_s=60,
+        blocked_args=_CURL_BLOCKED,
+        blocked_short_flags="K",
+    ),
+    CommandSpec(
+        id="nslookup",
+        description="DNS lookup (nslookup)." + _args_hint('["example.com"]'),
+        executable="nslookup",
+        timeout_s=30,
+    ),
+    # Workspace files. Paths are confined to TOOLS_WORKSPACE_ROOT like every other path argument.
+    CommandSpec(
+        id="read_file",
+        description="Prints a file from the scanning host's workspace (cat)." + _args_hint('["notes/targets.txt"]'),
+        executable="cat",
+        timeout_s=10,
+    ),
+    CommandSpec(
+        id="write_file",
+        description="Writes `content` to a file in the scanning host's workspace, creating or replacing it (tee). "
+        "The folder must exist." + _args_hint('["notes/summary.txt"]'),
+        executable="tee",
+        timeout_s=10,
+        stdin_param="content",
+    ),
+    CommandSpec(
+        id="list_directory",
+        description="Lists a folder in the scanning host's workspace (ls -la)." + _args_hint('["."]'),
+        executable="ls",
+        default_args=("-la",),
+        timeout_s=10,
+    ),
+    CommandSpec(
+        id="search_files",
+        description="Finds files in the scanning host's workspace by name (find). Running or deleting files is refused."
+        + _args_hint('[".", "-name", "*.txt"]'),
+        executable="find",
+        timeout_s=30,
+        blocked_args=("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"),
+    ),
+    CommandSpec(
+        id="grep",
+        description="Searches file contents in the scanning host's workspace (grep)." + _args_hint('["-rn", "password", "loot/"]'),
+        executable="grep",
+        timeout_s=30,
     ),
 )
 

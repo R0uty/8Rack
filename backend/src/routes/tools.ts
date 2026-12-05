@@ -3,14 +3,11 @@ import {
   cancelExecution,
   confirmExecution,
   getExecution,
-  listExecToolsWithStatus,
   listExecutions,
   rejectExecution,
   requestExecution,
-  setToolEnabled,
 } from "../services/toolManager.js";
-import type { ToolRequestBody } from "../types/execTool.js";
-import { publishMission } from "../services/missionEvents.js";
+import type { ToolRequestBody } from "../types/execution.js";
 import { resumeAfterExecution } from "../services/missionRunner.js";
 
 export const toolsRouter = Router();
@@ -36,27 +33,6 @@ function isValidToolRequest(body: ToolRequestBodyRaw): body is ToolRequestBody {
   );
 }
 
-toolsRouter.get("/", (_req, res) => {
-  res.json({ tools: listExecToolsWithStatus() });
-});
-
-/** Runtime enable/disable toggle - distinct from `availability` (whether the executable actually
- * resolves), matching ExecTool.enabled's doc comment. */
-toolsRouter.patch("/:id", async (req, res, next) => {
-  const { enabled } = req.body as { enabled?: unknown };
-  if (typeof enabled !== "boolean") {
-    res.status(400).json({ error: 'Request must be {"enabled": boolean}', code: "INVALID_REQUEST" });
-    return;
-  }
-  try {
-    await setToolEnabled(req.params.id, enabled);
-    const tool = listExecToolsWithStatus().find((t) => t.id === req.params.id);
-    res.json({ tool });
-  } catch (err) {
-    next(err);
-  }
-});
-
 toolsRouter.get("/executions", (req, res) => {
   const { missionId } = req.query;
   if (typeof missionId !== "string" || !missionId.trim()) {
@@ -80,7 +56,8 @@ toolsRouter.get("/executions/:id", (req, res) => {
   res.json({ execution: record });
 });
 
-/** The standardized Tool Request format: {"tool": "nmap", "arguments": ["-sV", ...]}. */
+/** The standardized Tool Request format: {"tool": "tools.nmap", "arguments": ["-sV", ...]}. The tools
+ * themselves are listed and switched in /api/mcp (routes/mcp.ts). */
 toolsRouter.post("/request", async (req, res, next) => {
   const body = req.body as ToolRequestBodyRaw;
   if (!isValidToolRequest(body)) {
@@ -99,26 +76,18 @@ toolsRouter.post("/request", async (req, res, next) => {
 });
 
 /**
- * Runs a pending execution. Answers as soon as the process has started ({execution}) and lets it
- * finish in the background: the run belongs to the server, not to this request, so closing the tab
- * no longer kills an approved scan. Live output goes out as `execution_output` events on
- * GET /api/missions/:id/events; cancelling is the explicit /cancel route. When the run settles, a
- * work order waiting on it is resumed (missionRunner.ts#resumeAfterExecution).
+ * Runs a pending execution. Answers as soon as the tool-server call is under way ({execution}) and lets
+ * it finish in the background: the run belongs to the server, not to this request, so closing the tab
+ * doesn't kill an approved scan. Cancelling is the explicit /cancel route. When the run settles, a work
+ * order waiting on it is resumed (missionRunner.ts#resumeAfterExecution).
  */
 toolsRouter.post("/executions/:id/confirm", (req, res, next) => {
   const { id } = req.params;
-  const missionId = getExecution(id)?.missionId;
   let answered = false;
-  confirmExecution(
-    id,
-    (chunk) => {
-      if (missionId) publishMission(missionId, { type: "execution_output", executionId: id, stream: chunk.stream, data: chunk.data });
-    },
-    (record) => {
-      answered = true;
-      res.json({ execution: record });
-    },
-  ).then(
+  confirmExecution(id, (record) => {
+    answered = true;
+    res.json({ execution: record });
+  }).then(
     (record) => resumeAfterExecution(record.id),
     (err: unknown) => {
       if (!answered) next(err);

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { ToolRegistry } from "./ToolRegistry";
 import { ExecutionHistoryPanel } from "./ExecutionHistoryPanel";
 import { ScannerPanel } from "./ScannerPanel";
 import { KnowledgeBasePanel } from "./KnowledgeBasePanel";
@@ -12,11 +11,10 @@ import { useRefreshOnActivate } from "../hooks/useRefreshOnActivate";
 import type { AgentWithStatus } from "../types/agent";
 import type { Mission } from "../types/mission";
 
-type Tab = "scans" | "history" | "registry" | "knowledge" | "mcp";
+type Tab = "scans" | "history" | "knowledge" | "mcp";
 const TABS: { tab: Tab; label: string }[] = [
   { tab: "scans", label: "Scans" },
   { tab: "history", label: "History" },
-  { tab: "registry", label: "Registry" },
   { tab: "knowledge", label: "Knowledge base" },
   { tab: "mcp", label: "MCP servers" },
 ];
@@ -29,15 +27,15 @@ interface ToolsViewProps {
   scanRequest?: { target: string; at: number } | null;
 }
 
-/** Running tools (Scans), what ran (History), and what's available to run (Registry, Knowledge base, MCP
- * servers).
+/** Running tools (Scans), what ran (History), and what's available to run (Knowledge base, and the MCP
+ * servers every tool runs on).
  * Tabs stay mounted when hidden, so a scan keeps streaming while you look at something else. */
 export function ToolsView({ agents, mission, active = true, scanRequest }: ToolsViewProps) {
   const [tab, setTab] = useState<Tab>("scans");
   useEffect(() => {
     if (scanRequest) setTab("scans");
   }, [scanRequest]);
-  const { tools, executions, loading, error, refresh, toggleTool } = useTools(mission?.id ?? null);
+  const { executions, loading, error, refresh } = useTools(mission?.id ?? null);
   useRefreshOnActivate(active, refresh);
 
   return (
@@ -53,9 +51,6 @@ export function ToolsView({ agents, mission, active = true, scanRequest }: Tools
       <div className={cn(tab !== "scans" && "hidden")}>{mission ? <ScannerPanel missionId={mission.id} prefill={scanRequest} /> : <NoMission />}</div>
       <div className={cn(tab !== "history" && "hidden")}>
         {mission ? <ExecutionHistoryPanel executions={executions} loading={loading} error={error} agents={agents} /> : <NoMission />}
-      </div>
-      <div className={cn(tab !== "registry" && "hidden")}>
-        <ToolRegistry tools={tools} loading={loading} error={error} onToggleEnabled={toggleTool} />
       </div>
       <div className={cn(tab !== "knowledge" && "hidden")}>
         <KnowledgeBasePanel />

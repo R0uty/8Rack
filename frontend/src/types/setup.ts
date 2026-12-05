@@ -12,8 +12,8 @@ export interface SetupItem {
 export interface SetupStatus {
   ollama: SetupItem;
   models: SetupItem[];
-  tools: SetupItem[];
-  /** Each MCP tool server, and every enabled tool it lacks. */
+  /** Each tool server, every enabled tool it lacks, and every tool the scan profiles or the Factory
+   * Director need that no online server runs. */
   toolServers: SetupItem[];
   ready: boolean;
 }

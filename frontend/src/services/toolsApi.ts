@@ -1,26 +1,5 @@
-import type { ExecToolWithStatus, ExecutionRecord, ExecutionStatus } from "../types/execTool";
+import type { ExecutionRecord, ExecutionStatus } from "../types/execution";
 import { ApiError, apiFetch, throwForErrorResponse } from "./httpClient";
-
-export async function fetchTools(): Promise<ExecToolWithStatus[]> {
-  const res = await apiFetch("/api/tools");
-  if (!res.ok) await throwForErrorResponse(res);
-  const data = (await res.json().catch(() => null)) as { tools?: ExecToolWithStatus[] } | null;
-  if (!data?.tools) throw new ApiError("Received an invalid response from the server", 502);
-  return data.tools;
-}
-
-/** Runtime enable/disable toggle for a tool - persisted on the backend, survives a restart. */
-export async function setToolEnabled(toolId: string, enabled: boolean): Promise<ExecToolWithStatus> {
-  const res = await apiFetch(`/api/tools/${encodeURIComponent(toolId)}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-  if (!res.ok) await throwForErrorResponse(res);
-  const data = (await res.json().catch(() => null)) as { tool?: ExecToolWithStatus } | null;
-  if (!data?.tool) throw new ApiError("Received an invalid response from the server", 502);
-  return data.tool;
-}
 
 /** A mission's executions, newest first - only those with one of `statuses` when given, which keeps
  * the Approval Queue from downloading every past run's output. */
@@ -33,7 +12,7 @@ export async function fetchExecutions(missionId: string, statuses?: ExecutionSta
   return data.executions;
 }
 
-/** Requests a tool execution — lands as `pending_confirmation` since every built-in tool requires it. */
+/** Requests a tool execution on a tool server - lands as `pending_confirmation`. */
 export async function requestToolExecution(
   tool: string,
   args: string[],
@@ -51,8 +30,8 @@ export async function requestToolExecution(
   return data.execution;
 }
 
-/** Starts a pending execution and returns once its process is running. It finishes on the server;
- * live output arrives as `execution_output` events on the mission's event stream. */
+/** Starts a pending execution and returns once the tool-server call is under way. It finishes on the
+ * server; the executions store's `changed` event says when. */
 export async function confirmExecution(executionId: string): Promise<ExecutionRecord> {
   const res = await apiFetch(`/api/tools/executions/${encodeURIComponent(executionId)}/confirm`, { method: "POST" });
   if (!res.ok) await throwForErrorResponse(res);

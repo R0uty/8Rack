@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NeedsYouQueue } from "./NeedsYouQueue";
 import { cancelExecution, confirmExecution, rejectExecution } from "../services/toolsApi";
 import { createWorkOrder, guideWorkOrder, startWorkOrder } from "../services/workOrdersApi";
-import { dispatchMissionEvent, resetMissionEventsForTests } from "../services/missionEvents";
+import { resetMissionEventsForTests } from "../services/missionEvents";
 import type { ApprovalItem, MissionAttention } from "../types/attention";
-import type { ExecutionRecord } from "../types/execTool";
+import type { ExecutionRecord } from "../types/execution";
 import type { WorkOrder } from "../types/workOrder";
 import type { AgentWithStatus } from "../types/agent";
 
@@ -107,12 +107,11 @@ describe("NeedsYouQueue", () => {
     expect(createWorkOrder).toHaveBeenCalledWith("m1", expect.objectContaining({ retryOf: "wo-9", objective: "Recon again" }));
   });
 
-  it("keeps a running tool with its live output and a Cancel", async () => {
+  it("keeps a running tool with a Cancel, saying its output comes when it finishes", async () => {
     vi.mocked(cancelExecution).mockResolvedValue(execution({ status: "cancelled" }));
     setup({ running: [approval({ execution: execution({ status: "running" }) })] });
 
-    act(() => dispatchMissionEvent("m1", { type: "execution_output", executionId: "exec-1", stream: "stdout", data: "80/tcp open" }));
-    expect(screen.getByText("80/tcp open")).toBeInTheDocument();
+    expect(screen.getByText(/output shows when it finishes/)).toBeInTheDocument();
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancelExecution).toHaveBeenCalledWith("exec-1");

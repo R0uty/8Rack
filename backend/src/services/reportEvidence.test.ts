@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { collectEvidence, isBackedByRun, renderFindingSection, sanitizeNarrative } from "./reportEvidence.js";
 import type { EvidenceItem, Finding } from "../types/finding.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 function execution(id: string, stdout: string, resolvedCommand = `tool ${id}`): ExecutionRecord {
   return {

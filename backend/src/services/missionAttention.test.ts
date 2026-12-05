@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getExecTool, listExecutions } from "./toolManager.js";
+import { listExecutions } from "./toolManager.js";
+import { getMcpTool, type McpTool } from "./mcpClient.js";
+import { env } from "../config/env.js";
 import { getTask, type OrchestratorTask } from "./orchestrator.js";
 import { listWorkOrders, workOrderNeedsGuidance } from "./workOrderManager.js";
 import { agentProse, getMissionAttention, lastToolProblem } from "./missionAttention.js";
-import type { ExecTool, ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { WorkOrder } from "../types/workOrder.js";
 
-vi.mock("./toolManager.js", () => ({ getExecTool: vi.fn(), listExecutions: vi.fn() }));
+vi.mock("./toolManager.js", () => ({ listExecutions: vi.fn() }));
+vi.mock("./mcpClient.js", () => ({ getMcpTool: vi.fn() }));
 vi.mock("./orchestrator.js", () => ({ getTask: vi.fn() }));
 vi.mock("./workOrderManager.js", () => ({ listWorkOrders: vi.fn(), workOrderNeedsGuidance: vi.fn() }));
 
@@ -32,7 +35,7 @@ function task(overrides: Partial<OrchestratorTask> = {}): OrchestratorTask {
   return { id: "task-1", missionId: "m1", agentId: "recon-agent", objective: "", messages: [], status: "waiting_confirmation", toolExecutionIds: [], toolCallCount: 1, createdAt: 1, updatedAt: 1, ...overrides };
 }
 
-const execution = { id: "exec-1", missionId: "m1", toolId: "nmap", arguments: ["-sV", "example.com"], resolvedCommand: "nmap -sV example.com", cwd: "/", status: "pending_confirmation", createdAt: 1 } as ExecutionRecord;
+const execution = { id: "exec-1", missionId: "m1", toolId: "tools.nmap", arguments: ["-sV", "example.com"], resolvedCommand: "[mcp:tools] nmap -sV example.com", cwd: "/", status: "pending_confirmation", createdAt: 1 } as ExecutionRecord;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -42,7 +45,7 @@ beforeEach(() => {
 });
 
 describe("getMissionAttention", () => {
-  it("explains an approval: the tool, its targets, the order it serves and what the agent said", () => {
+  it("explains an approval from the tool server's description: the tool, its targets, the order it serves and what the agent said", () => {
     vi.mocked(listExecutions).mockReturnValue([execution]);
     vi.mocked(listWorkOrders).mockReturnValue([wo()]);
     vi.mocked(getTask).mockReturnValue(
@@ -51,11 +54,12 @@ describe("getMissionAttention", () => {
         messages: [{ role: "assistant", content: 'Checking open ports first.\n```json\n{"tool": "nmap", "arguments": ["-sV", "example.com"]}\n```' }],
       }),
     );
-    vi.mocked(getExecTool).mockReturnValue({ name: "Nmap", description: "Port scanner", timeout: 600000 } as ExecTool);
+    vi.mocked(getMcpTool).mockReturnValue({ id: "tools.nmap", toolName: "nmap", description: "Port scanner" } as McpTool);
 
     const [item] = getMissionAttention("m1").approvals;
 
-    expect(item.tool).toEqual({ name: "Nmap", description: "Port scanner", timeoutMs: 600000 });
+    expect(getMcpTool).toHaveBeenCalledWith("tools.nmap");
+    expect(item.tool).toEqual({ name: "nmap", description: "Port scanner", timeoutMs: env.mcpToolTimeoutMs });
     expect(item.targets).toEqual(["example.com"]);
     expect(item.workOrder).toMatchObject({ id: "wo-1", objective: "Recon example.com" });
     expect(item.agentText).toBe("Checking open ports first.");
