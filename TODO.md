@@ -58,15 +58,6 @@ Design and reasoning: `DEVELOPMENT.md`, "Knowledge base and MCP", and in full in
 - [ ] **Later, if missions grow to tens of thousands of records:** load a mission's history when it's
       first opened instead of all at startup.
 
-## Engineering
-
-- [ ] **Route tests for the rest:** assets, reports, scans and agents, and findings beyond
-      `backedByRun` (missions, work orders and tools have them; use `test-utils/httpHarness.ts`).
-- [ ] **One NDJSON helper.** `routes/reports.ts`, `routes/scanners.ts` and `routes/missions.ts` (events)
-      each write their own lines and terminal error; `streamUtils.ts#pipeNdjsonStream` covers only chat.
-- [ ] **A shared status-transition helper.** Each service settles its own statuses. That's where most
-      race and stuck-`running` bugs came from, and why startup repair exists in several places.
-
 ## Security notes (accepted, not fixed)
 
 - [ ] **Prompt injection is reduced, not solved.** Target-controlled text reaches agent transcripts and

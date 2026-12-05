@@ -106,3 +106,12 @@ export async function startTestServer(): Promise<TestServer> {
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
+
+/** A finished NDJSON response (a POST stream such as a report or scan run), one parsed object per line. */
+export function ndjsonLines(res: TestResponse): unknown[] {
+  return res.raw
+    .toString("utf-8")
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+}

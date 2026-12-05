@@ -12,7 +12,7 @@ this file is current.
 
 ## State (2026-11-21)
 
-- Backend 919 tests, frontend 310 (2026-12-05), the RAG server 29 and the tool server 43 (Python). Both typechecks
+- Backend 979 tests, frontend 310 (2026-12-05), the RAG server 29 and the tool server 43 (Python). Both typechecks
   are clean, and oxlint reports only warnings that were already there.
 - Last full live run: 2026-11-21, a throwaway mission against `127.0.0.1` on `qwen2.5-coder:7b` with a
   16k context window. It ran to idle with 7 work orders, 6 tool runs and 5 confirmed findings. The
@@ -734,7 +734,19 @@ in control of what runs and against what.
 - **Status codes:** 201 for a create that returns the record. Creates that stream (reports) answer 200.
 - **Streaming:** NDJSON, not SSE (an `EventSource` can't send a POST body, and Ollama speaks NDJSON).
   Detect client disconnect with `res.on("close")`, never `req.on("close")`, which fires as soon as the
-  body has been read (`streamUtils.ts#abortOnClientDisconnect`).
+  body has been read (`streamUtils.ts#abortOnClientDisconnect`). Write a finite stream with
+  `streamUtils.ts#streamNdjson`, which decides how a failure ends it: a cancelled request just ends, an
+  error before the first line goes to `next` (a real status), and a later one becomes a last
+  `{type:"error", error}` line (chat keeps `{error}`). An open-ended stream (mission events) uses
+  `startNdjson` for the headers and writer.
+- **Statuses:** move an execution, task, work order or scan run with `statusLifecycle.ts#moveTo`, not
+  `record.status = ...`. A record in a final status stays there (a late settle is refused and logged),
+  so a cancel that lands as a run finishes keeps "cancelled"; `reopen` lists the only ways back out
+  (a human continuing a completed task). Each store's loader settles records left in a `live` status
+  ("running") through `recoverInterrupted`, since the process driving them died with the old server.
+- **Route tests:** every mission-scoped router has one (`routes/*.routes.test.ts`, on
+  `test-utils/httpHarness.ts`, with `ndjsonLines` for a finished stream). Mock the service, not the
+  router, so the guards and `errorHandler` run as they do in use.
 - **Activity:** log named events explicitly with `logActivity` at the point the action happens.
   Mission-level events are logged in the route layer, because `activityLog.ts` imports
   `missionManager.ts`.

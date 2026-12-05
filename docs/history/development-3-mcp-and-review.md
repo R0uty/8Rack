@@ -1703,3 +1703,31 @@ created and deleted, write_file refused as a step, a PNG attached and served as 
 sandbox CSP, an SVG refused, and the export unzipped cleanly with the evidence file in it. The new UI
 (composer, screenshot drawer, export button, filters) is covered by component tests but wasn't clicked
 through in a browser. Backend 919 tests, frontend 310.
+
+## Engineering: the TODO section closed (2026-12-05)
+
+The three Engineering items in `TODO.md`.
+
+- **One NDJSON helper.** `routes/streamUtils.ts` gained `startNdjson` (headers and a line writer) and
+  `streamNdjson` (runs a producer and ends the stream). Reports, scan runs, chat and the mission event
+  stream all use them; before, each route wrote its own lines and its own terminal error. Scan runs now
+  also end quietly on a cancelled request, as reports and chat already did.
+- **Shared status lifecycle.** New `services/statusLifecycle.ts`: for executions, tasks, work orders and
+  scan runs it lists the final statuses, the `live` ones (only an in-process driver moves on from them)
+  and the few ways back out of a final one (`reopen`: a human continuing a completed task). `moveTo`
+  refuses a move out of a final status and logs it; `recoverInterrupted` is what each loader uses for
+  records a restart left running. `toolManager.ts`, `orchestrator.ts`, `workOrderManager.ts` and
+  `scanRunner.ts` set those statuses through it. Two races it closed, each with a test that failed
+  first:
+  - A work order cancelled while its task was past its last reply was switched back to "completed"
+    (and logged as completed) when the task returned. It now stays cancelled.
+  - A task cancelled while its generation failed with an error other than `RequestCancelledError` (the
+    connection to Ollama dropping as the abort landed) was rewritten as "failed" with that error. It
+    now stays cancelled, with no error.
+  `refreshWorkOrder`'s own "a cancelled order stays cancelled" check went, since `syncFromTask` now
+  refuses that move itself. No existing test hit a refused move.
+- **Route tests** for assets, reports, scans and agents (new `*.routes.test.ts` files), and findings
+  beyond `backedByRun` (create, validation, query filters, search, patch, delete, CVE lookup). The
+  stream tests read the whole response with the new `httpHarness.ts#ndjsonLines`.
+
+Backend 919 -> 979 tests (59 -> 63 files); frontend unchanged at 310.

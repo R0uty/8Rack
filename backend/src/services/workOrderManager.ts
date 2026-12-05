@@ -13,6 +13,7 @@ import type { ChunkListener, OrchestratorTask } from "./orchestrator.js";
 import { logActivity } from "./activityLog.js";
 import { InvalidTaskStateError, InvalidWorkOrderStateError, RequestCancelledError, WorkOrderNotFoundError } from "./errors.js";
 import type { WorkOrder, WorkOrderCreateInput } from "../types/workOrder.js";
+import { WORK_ORDER_LIFECYCLE, isFinal, moveTo, recoverInterrupted } from "./statusLifecycle.js";
 
 /**
  * Security Work Orders - a unit of factory work assigned to one agent. Starting one creates a real
@@ -49,11 +50,11 @@ export async function loadWorkOrdersFromDisk(): Promise<void> {
     for (const wo of onDisk) {
       // Loaded after tasks (see index.ts). A "running" order's driver died with the old process: its
       // task already says how that ended, and without a task it never really started.
-      if (wo.status === "running") {
+      recoverInterrupted(WORK_ORDER_LIFECYCLE, wo, () => {
         const task = wo.orchestratorTaskId ? getTask(wo.orchestratorTaskId) : undefined;
         if (task) syncFromTask(wo, task);
         else resetToPending(wo);
-      }
+      });
       workOrders.set(wo.id, wo);
     }
   }
@@ -110,12 +111,14 @@ function statusFromTask(taskStatus: OrchestratorTask["status"]): WorkOrder["stat
 }
 
 function isTerminal(status: WorkOrder["status"]): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled";
+  return isFinal(WORK_ORDER_LIFECYCLE, status);
 }
 
+/** Takes the task's status, unless the order has already settled: a cancelled order stays cancelled
+ * even when its task, already past its last reply, ends as completed. */
 function syncFromTask(wo: WorkOrder, task: OrchestratorTask): WorkOrder {
-  wo.status = statusFromTask(task.status);
   wo.orchestratorTaskId = task.id;
+  if (!moveTo(WORK_ORDER_LIFECYCLE, wo, statusFromTask(task.status))) return wo;
   wo.toolCallCount = task.toolCallCount;
   if (isTerminal(wo.status)) {
     wo.completedAt ??= Date.now();
@@ -127,7 +130,7 @@ function syncFromTask(wo: WorkOrder, task: OrchestratorTask): WorkOrder {
 }
 
 function resetToPending(wo: WorkOrder): void {
-  wo.status = "pending";
+  moveTo(WORK_ORDER_LIFECYCLE, wo, "pending");
   wo.orchestratorTaskId = undefined;
   wo.startedAt = undefined;
 }
@@ -158,7 +161,7 @@ export async function startWorkOrder(id: string, onChunk?: ChunkListener, signal
 
   // Claimed before the first await, so a double-clicked Start or a second advance can't start this
   // order twice while the (minutes-long) first generation is still running.
-  wo.status = "running";
+  moveTo(WORK_ORDER_LIFECYCLE, wo, "running");
   wo.startedAt = Date.now();
   const objective = wo.target ? `${wo.objective}\n\nTarget: ${wo.target}` : wo.objective;
   await persistWorkOrders(wo.missionId);
@@ -173,12 +176,11 @@ export async function startWorkOrder(id: string, onChunk?: ChunkListener, signal
       wo.orchestratorTaskId = created.id; // what lets cancelWorkOrder reach this generation mid-run
     });
   } catch (err) {
-    if (wo.status === "running") {
+    if (!isTerminal(wo.status)) {
       if (err instanceof RequestCancelledError) {
         // The client went away mid-generation (reload, closed tab) - not a verdict on the work.
         resetToPending(wo);
-      } else {
-        wo.status = "failed";
+      } else if (moveTo(WORK_ORDER_LIFECYCLE, wo, "failed")) {
         wo.completedAt = Date.now();
         wo.result = err instanceof Error ? err.message : "Failed to start the work order's task";
         await logTerminalTransition(wo.missionId, wo.id, "running", wo);
@@ -211,7 +213,7 @@ export async function resumeWorkOrderIfReady(id: string, onChunk?: ChunkListener
     const execution = getExecution(task.pendingExecutionId);
     if (execution?.status === "pending_confirmation" || execution?.status === "running") return wo;
 
-    wo.status = "running"; // claimed before the first await, same as startWorkOrder
+    moveTo(WORK_ORDER_LIFECYCLE, wo, "running"); // claimed before the first await, same as startWorkOrder
     try {
       await resumeOrchestratorTask(task.id, onChunk, signal);
     } catch (err) {
@@ -223,9 +225,10 @@ export async function resumeWorkOrderIfReady(id: string, onChunk?: ChunkListener
       // InvalidTaskStateError: its execution record is gone (trimmed from history, or never survived
       // a restart), so the task can never continue. Either way, settle the order rather than leave
       // it stuck at "running" with nothing driving it.
-      wo.status = "failed";
-      wo.completedAt = Date.now();
-      wo.result = err instanceof Error ? err.message : "Failed to resume the work order's task";
+      if (moveTo(WORK_ORDER_LIFECYCLE, wo, "failed")) {
+        wo.completedAt = Date.now();
+        wo.result = err instanceof Error ? err.message : "Failed to resume the work order's task";
+      }
       await persistWorkOrders(wo.missionId);
       await logTerminalTransition(wo.missionId, wo.id, "running", wo);
       if (!(err instanceof InvalidTaskStateError)) throw err;
@@ -255,8 +258,8 @@ export async function refreshWorkOrder(id: string): Promise<WorkOrder> {
   if (!wo) throw new WorkOrderNotFoundError(id);
   if (!wo.orchestratorTaskId) return wo;
   const task = getTask(wo.orchestratorTaskId);
-  // A cancelled order stays cancelled - its task may still be settling from the abort.
-  if (!task || wo.status === "cancelled") return wo;
+  // A settled order stays as it is (syncFromTask) - a cancelled one's task may still be settling from the abort.
+  if (!task) return wo;
   const previousStatus = wo.status;
   const result = syncFromTask(wo, task);
   workOrders.set(result.id, result);
@@ -281,7 +284,7 @@ export function cancelWorkOrder(id: string): WorkOrder {
     // human once its order is cancelled.
     rejectPendingRequests(wo.orchestratorTaskId);
   }
-  wo.status = "cancelled";
+  moveTo(WORK_ORDER_LIFECYCLE, wo, "cancelled");
   wo.completedAt = Date.now();
   // Fire-and-forget: same synchronous-route tradeoff as orchestrator.ts#cancelTask. logActivity
   // never throws.

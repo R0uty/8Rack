@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { ReportNotFoundError, RequestCancelledError } from "../services/errors.js";
+import { ReportNotFoundError } from "../services/errors.js";
 import { createReport, deleteReport, getReport, listReports, updateReportStatus } from "../services/reportManager.js";
-import { abortOnClientDisconnect } from "./streamUtils.js";
+import { abortOnClientDisconnect, streamNdjson } from "./streamUtils.js";
 import { REPORT_STATUSES } from "../types/report.js";
 import { isOneOf, oneOfMessage } from "./validate.js";
 import type { ReportStatus } from "../types/report.js";
@@ -69,34 +69,18 @@ missionReportsRouter.post("/", async (req, res, next) => {
   }
 
   const controller = abortOnClientDisconnect(res);
-  res.setHeader("Content-Type", "application/x-ndjson");
-  res.setHeader("Cache-Control", "no-cache");
-
-  try {
+  await streamNdjson(res, next, async (write) => {
     const report = await createReport(
       missionIdOf(req),
       body.title,
       body.findingIds,
-      (content) => res.write(`${JSON.stringify({ type: "chunk", content })}\n`),
+      (content) => write({ type: "chunk", content }),
       controller.signal,
       body.agentId,
       body.model,
     );
-    res.write(`${JSON.stringify({ type: "report", report })}\n`);
-    res.end();
-  } catch (err) {
-    if (err instanceof RequestCancelledError) {
-      res.end();
-      return;
-    }
-    if (!res.headersSent) {
-      next(err);
-      return;
-    }
-    const message = err instanceof Error ? err.message : "Unknown error";
-    res.write(`${JSON.stringify({ type: "error", error: message })}\n`);
-    res.end();
-  }
+    write({ type: "report", report });
+  });
 });
 
 missionReportsRouter.patch("/:id", async (req, res, next) => {

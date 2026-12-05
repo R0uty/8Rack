@@ -111,6 +111,7 @@ Key files under `backend/src/services/`:
 | `agentManager.ts` / `chatService.ts` | Loads `backend/data/agents/*.json`, assembles a chat request from an agent's config. `agentManager.ts` caches the list after first load - a direct file edit needs `POST /api/agents/reload` (or a create/update/delete through the API) to take effect, it is *not* re-read on every request |
 | `toolManager.ts` | Human-confirmation-gated tool runs on the tool server (`runMcpRecord`), scope-checked, per-mission execution history. The tools themselves are listed and switched in `mcpClient.ts` |
 | `orchestrator.ts` + `orchestrator/` | The autonomous tool-calling loop. Every Work Order runs on it underneath; its HTTP routes are read-only (tasks are started, guided and cancelled through their work order). Persists a task after every step. `orchestrator.ts` is the task lifecycle and dispatch; `orchestrator/` holds the reply parser (`toolRequestParser.ts`), the tools preamble (`toolsPreamble.ts`), the loop guards (`loopGuards.ts`) and one file per pseudo-tool (`pseudoTools/`). `orchestrator.ts` re-exports what other modules use |
+| `statusLifecycle.ts` | The status rules executions, tasks, work orders and scan runs share: `moveTo` refuses to move a record out of a final status (the first settle wins), `recoverInterrupted` settles what a restart left "running". Set those statuses through it |
 | `contextBudget.ts` | Fits what each agent call sends into `num_ctx`: shortens older tool results (oldest first) when the transcript would overflow, calibrated from Ollama's `prompt_eval_count`. Used by `chatService.ts` |
 | `missionManager.ts` / `missionStore.ts` | The mission-scoping primitive everything else below is keyed on - see "Missions" below |
 | `assetManager.ts` | The Asset Inventory - a real, deduplicated store (`upsertAsset`) of everything discovered about a mission, with a parent/child relationship tree |
@@ -178,7 +179,7 @@ SSE's `EventSource` can't send a POST body, and NDJSON is what Ollama's own `/ap
 the backend mostly forwards lines through. The frontend reads the response body with
 `ReadableStream` + `TextDecoder`, splitting on `\n`. Every other long-running route in this app
 (scan runs, report generation, and the mission event stream
-`GET /api/missions/:id/events`) follows the same NDJSON convention - see `backend/src/routes/streamUtils.ts`
+`GET /api/missions/:id/events`) follows the same NDJSON convention - see `backend/src/routes/streamUtils.ts` (`streamNdjson`/`startNdjson`)
 and `frontend/src/services/httpClient.ts#readNdjsonStream`, reused rather than reinvented per route.
 
 ### Cancellation

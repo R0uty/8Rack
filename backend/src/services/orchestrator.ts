@@ -47,6 +47,7 @@ import { buildToolsPreamble } from "./orchestrator/toolsPreamble.js";
 import { truncateForTranscript, truncateParsedOutputForTranscript } from "./orchestrator/transcript.js";
 import type { ChunkListener, OrchestratorTask, ToolRequest } from "./orchestrator/types.js";
 import { cancelExecution, confirmExecution, getExecution, rejectExecution, requestExecution } from "./toolManager.js";
+import { TASK_LIFECYCLE, moveTo, recoverInterrupted } from "./statusLifecycle.js";
 export { recordingCorrectionNote, findReusableRun, findSameTaskFetch } from "./orchestrator/loopGuards.js";
 export { ungroundedFindingRefusal } from "./orchestrator/pseudoTools/findings.js";
 export {
@@ -142,10 +143,10 @@ export async function loadTasksFromDisk(): Promise<void> {
     for (const task of missionTasksOnDisk) {
       // Whatever was driving a "running" task died with the old process, and nothing else would
       // ever settle it. A task paused on a human stays resumable as-is.
-      if (task.status === "running") {
+      recoverInterrupted(TASK_LIFECYCLE, task, () => {
         task.status = "failed";
         task.error = "The backend restarted while this task was running.";
-      }
+      });
       tasks.set(task.id, task);
     }
   }
@@ -204,8 +205,7 @@ async function advanceTask(task: OrchestratorTask, onChunk?: ChunkListener, call
     if (err instanceof RequestCancelledError) throw err;
     // Anything advance() didn't anticipate must still settle the task - left at "running" it would
     // read as in progress forever, with nothing driving it.
-    task.status = "failed";
-    task.error = err instanceof Error ? err.message : "Task step failed";
+    if (moveTo(TASK_LIFECYCLE, task, "failed")) task.error = err instanceof Error ? err.message : "Task step failed";
     touch(task);
     return task;
   } finally {
@@ -216,7 +216,7 @@ async function advanceTask(task: OrchestratorTask, onChunk?: ChunkListener, call
 }
 
 function stopForTime(task: OrchestratorTask): OrchestratorTask {
-  task.status = "max_time_reached";
+  moveTo(TASK_LIFECYCLE, task, "max_time_reached");
   task.error = `Stopped after ${Math.round(env.maxOrchestratorTaskTimeMs / 60_000)} minutes of agent time (MAX_ORCHESTRATOR_TASK_TIME_MS).`;
   touch(task);
   return task;
@@ -234,7 +234,7 @@ function spendToolCall(task: OrchestratorTask, tool?: string): boolean {
     ? [records, env.maxOrchestratorRecordCalls, "MAX_ORCHESTRATOR_RECORD_CALLS", "record calls"]
     : [task.toolCallCount - records, env.maxOrchestratorToolCalls, "MAX_ORCHESTRATOR_TOOL_CALLS", "tool calls"];
   if (used >= cap) {
-    task.status = "max_executions_reached";
+    moveTo(TASK_LIFECYCLE, task, "max_executions_reached");
     task.error = `Stopped after ${cap} ${what} (${name}).`;
     touch(task);
     return false;
@@ -255,7 +255,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
   let toolRequest: ToolRequest;
   if (task.queuedToolCalls?.length) {
     if (signal?.aborted) {
-      task.status = "cancelled";
+      moveTo(TASK_LIFECYCLE, task, "cancelled");
       touch(task);
       return task;
     }
@@ -281,12 +281,11 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
     } catch (err) {
       if (timeLeft.aborted && !signal?.aborted) return stopForTime(task);
       if (err instanceof RequestCancelledError) {
-        task.status = "cancelled";
+        moveTo(TASK_LIFECYCLE, task, "cancelled");
         touch(task);
         throw err;
       }
-      task.status = "failed";
-      task.error = err instanceof Error ? err.message : "Agent call failed";
+      if (moveTo(TASK_LIFECYCLE, task, "failed")) task.error = err instanceof Error ? err.message : "Agent call failed";
       touch(task);
       return task;
     }
@@ -294,14 +293,13 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
     // A cancel that landed right as the stream finished: nothing threw, but the task is already
     // terminal and must not be overwritten as "completed" below.
     if (signal?.aborted) {
-      task.status = "cancelled";
+      moveTo(TASK_LIFECYCLE, task, "cancelled");
       touch(task);
       return task;
     }
 
     if (!reply.trim()) {
-      task.status = "failed";
-      task.error = "The model returned an empty response.";
+      if (moveTo(TASK_LIFECYCLE, task, "failed")) task.error = "The model returned an empty response.";
       touch(task);
       return task;
     }
@@ -328,7 +326,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
         task.messages.push({ role: "tool", content: JSON.stringify({ error: correction }) });
         return advance(task, onChunk, signal);
       }
-      task.status = "completed";
+      moveTo(TASK_LIFECYCLE, task, "completed");
       task.finalResponse = reply;
       touch(task);
       return task;
@@ -336,7 +334,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
 
     const recorded = repeatOfRecordedCalls(task.messages, requests);
     if (recorded !== undefined) {
-      task.status = "completed";
+      moveTo(TASK_LIFECYCLE, task, "completed");
       task.finalResponse = recorded;
       touch(task);
       return task;
@@ -348,7 +346,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
 
   const stuckOn = stuckRecordingFailure(task.messages, toolRequest);
   if (stuckOn !== undefined) {
-    task.status = "completed";
+    moveTo(TASK_LIFECYCLE, task, "completed");
     task.finalResponse = `Stopped after repeated failed ${toolRequest.tool} calls: ${stuckOn} Anything recorded before this still stands.`;
     touch(task);
     return task;
@@ -404,7 +402,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
         error: `Agent "${task.agentId}" is not permitted to use tool "${toolRequest.tool}"`,
       }),
     });
-    task.status = "waiting_guidance";
+    moveTo(TASK_LIFECYCLE, task, "waiting_guidance");
     touch(task);
     return task;
   }
@@ -414,7 +412,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
   // above but before this point) must not spawn a new pending execution for a task that's already
   // terminal. See the "cancelTask doesn't abort in-flight generation" audit finding.
   if (signal?.aborted) {
-    task.status = "cancelled";
+    moveTo(TASK_LIFECYCLE, task, "cancelled");
     touch(task);
     return task;
   }
@@ -435,7 +433,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
       }),
     });
     if (repeats >= 1) {
-      task.status = "waiting_guidance";
+      moveTo(TASK_LIFECYCLE, task, "waiting_guidance");
       touch(task);
       return task;
     }
@@ -480,7 +478,7 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
       role: "tool",
       content: JSON.stringify({ error: err instanceof Error ? err.message : "Tool request was invalid" }),
     });
-    task.status = "waiting_guidance";
+    moveTo(TASK_LIFECYCLE, task, "waiting_guidance");
     touch(task);
     return task;
   }
@@ -498,14 +496,14 @@ async function advance(task: OrchestratorTask, onChunk?: ChunkListener, signal?:
     } catch {
       // Already handled elsewhere between the check above and here - nothing left to do.
     }
-    task.status = "cancelled";
+    moveTo(TASK_LIFECYCLE, task, "cancelled");
     touch(task);
     return task;
   }
 
   task.toolExecutionIds.push(record.id);
   task.pendingExecutionId = record.id;
-  task.status = "waiting_confirmation";
+  moveTo(TASK_LIFECYCLE, task, "waiting_confirmation");
   touch(task);
 
   if (getMcpTool(record.toolId)?.requiresApproval === false) return runWithoutAsking(task, record, onChunk, signal);
@@ -545,7 +543,7 @@ async function runWithoutAsking(
   // Continue inside the same step (this is already under advanceTask), so the time spent counts
   // toward the task's time cap and the tool-call cap check in advance() still applies.
   task.pendingExecutionId = undefined;
-  task.status = "running";
+  moveTo(TASK_LIFECYCLE, task, "running");
   touch(task);
   return advance(task, onChunk, signal);
 }
@@ -626,7 +624,7 @@ function applyExecutionResult(task: OrchestratorTask, execution: ExecutionRecord
   // explicit reject (already a deliberate human decision, not a failure to react to) both continue
   // automatically exactly as before - no added friction on the common path.
   if (execution.status === "failed" || execution.status === "cancelled") {
-    task.status = "waiting_guidance";
+    moveTo(TASK_LIFECYCLE, task, "waiting_guidance");
     touch(task);
     return false;
   }
@@ -655,7 +653,7 @@ export async function resumeTask(id: string, onChunk?: ChunkListener, signal?: A
   }
 
   task.pendingExecutionId = undefined;
-  task.status = "running";
+  moveTo(TASK_LIFECYCLE, task, "running");
   try {
     const result = await advanceTask(task, onChunk, signal);
     await persistTasks(task.missionId);
@@ -689,7 +687,7 @@ export async function provideGuidance(
   if (note?.trim()) task.messages.push({ role: "user", content: note.trim() });
   task.queuedToolCalls = undefined;
   task.pendingExecutionId = undefined;
-  task.status = "running";
+  moveTo(TASK_LIFECYCLE, task, "running");
   try {
     const result = await advanceTask(task, onChunk, signal);
     await persistTasks(task.missionId);
@@ -721,7 +719,7 @@ export async function continueTask(
   }
 
   task.messages.push({ role: "user", content: message });
-  task.status = "running";
+  moveTo(TASK_LIFECYCLE, task, "running");
   try {
     const result = await advanceTask(task, onChunk, signal);
     await persistTasks(task.missionId);
@@ -761,7 +759,7 @@ export function cancelTask(id: string): OrchestratorTask {
       // nothing left to do.
     }
   }
-  task.status = "cancelled";
+  moveTo(TASK_LIFECYCLE, task, "cancelled");
   touch(task);
   // Fire-and-forget: cancelTask stays synchronous (its route calls it inline) - see
   // persistTasks/DEVELOPMENT.md for the same tradeoff made in toolManager.ts.
