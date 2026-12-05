@@ -10,6 +10,7 @@ the server only ever runs these programs, with argv the operator can read in the
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 # A tool id is shown to the model and used as the MCP tool name, and 8Rack namespaces it as
@@ -39,6 +40,11 @@ class CommandSpec:
     # Single-letter options refused however they're written - "-K x", "-Kx", or bundled as "-sK" - for
     # tools that parse short options getopt-style (curl). blocked_args alone only sees "-K" on its own.
     blocked_short_flags: str = ""
+    # Options refused by prefix, for families that grow every release (curl's --expand-*, --proxy-*).
+    blocked_prefixes: tuple[str, ...] = ()
+    # An allowlist, for a tool that runs without approval: returns the first argument it doesn't accept
+    # (or a short reason), None when every argument is fine. Checked after the block lists.
+    check_args: Callable[[list[str]], str | None] | None = None
     # The name of an extra string parameter whose value is piped to the command's stdin (write_file's
     # "content"). None for every tool that takes only args - their stdin is closed.
     stdin_param: str | None = None
@@ -71,13 +77,15 @@ def blocked_arg(spec: CommandSpec, args: list[str]) -> str | None:
     matches too ("-sKcfg" is -s plus -K cfg to curl)."""
 
     for arg in args:
+        if any(arg.startswith(prefix) for prefix in spec.blocked_prefixes):
+            return arg
         if spec.blocked_short_flags and arg.startswith("-") and not arg.startswith("--"):
             if any(c in spec.blocked_short_flags for c in arg[1:]):
                 return arg
         for flag in spec.blocked_args:
             if arg == flag or arg.startswith(flag + "="):
                 return arg
-    return None
+    return spec.check_args(args) if spec.check_args else None
 
 
 def _args_hint(example: str) -> str:
@@ -86,6 +94,45 @@ def _args_hint(example: str) -> str:
 
 _CURL_PROTOCOLS = ("--proto", "=http,https", "--proto-redir", "=http,https")
 _CURL_BLOCKED = ("-K", "--config", "--proto", "--proto-redir")
+# Options that change where curl connects (a proxy, another host or socket, its own DNS) or read files
+# and environment variables into the request (--variable name@file / %ENV, then --expand-*). The
+# scope check reads the URL; none of these show up there.
+_CURL_BLOCKED_PREFIXES = (
+    "--variable", "--expand-", "--proxy", "--preproxy", "--socks", "--connect-to", "--resolve",
+    "--doh-url", "--unix-socket", "--abstract-unix-socket",
+)
+_CURL_BLOCKED_SHORT = "Kx"
+
+_HTTP_REQUEST_FLAGS = frozenset({"-s", "--silent", "-I", "--head", "-k", "--insecure", "-v", "--verbose", "--compressed"})
+_HTTP_REQUEST_VALUE_FLAGS = frozenset({"-H", "--header", "-A", "--user-agent"})
+_HTTP_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+
+
+def _one_http_url(args: list[str]) -> str | None:
+    """http_request's allowlist: exactly one http(s):// URL, plus headers, a user agent and a few
+    read-only flags. No redirects (-L): an in-scope server could send the request anywhere, 8Rack's
+    own API included. A header value can't start with "@", which reads headers from a file."""
+
+    urls = 0
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in _HTTP_REQUEST_FLAGS:
+            i += 1
+        elif arg in _HTTP_REQUEST_VALUE_FLAGS:
+            if i + 1 >= len(args) or args[i + 1].startswith("@"):
+                return args[i + 1] if i + 1 < len(args) else arg
+            i += 2
+        elif _HTTP_URL_RE.match(arg):
+            urls += 1
+            if urls > 1:
+                return arg
+            i += 1
+        else:
+            return arg
+    return None if urls == 1 else "(exactly one http:// or https:// URL is needed)"
+
+
 # http_request runs without approval by default (a passive lookup), so it only reads: no method, body,
 # upload or output file. Anything else is the curl tool, which asks first.
 _HTTP_REQUEST_BLOCKED = _CURL_BLOCKED + (
@@ -270,13 +317,16 @@ DEFAULT_CATALOG: tuple[CommandSpec, ...] = (
     # disk; -K/--config would read a file of arbitrary further options.
     CommandSpec(
         id="http_request",
-        description="One HTTP(S) GET/HEAD request with the response headers shown and a 15s cap (curl). "
-        "It only reads: methods, bodies, uploads and output files are refused - use curl for those." + _args_hint('["https://example.com"]'),
+        description="One HTTP(S) GET (or HEAD with -I) of exactly one http:// or https:// URL, response headers "
+        "shown, 15s cap, no redirects followed (curl). Allowed flags: -H <header>, -A <user agent>, -I, -k, -v, "
+        "--compressed. Anything else - methods, bodies, files, proxies - is refused: use curl for those." + _args_hint('["https://example.com"]'),
         executable="curl",
         default_args=_CURL_PROTOCOLS + ("-s", "-i", "--max-time", "15"),
         timeout_s=20,
         blocked_args=_HTTP_REQUEST_BLOCKED,
-        blocked_short_flags="KXdFTOo",
+        blocked_short_flags="KXdFTOox",
+        blocked_prefixes=_CURL_BLOCKED_PREFIXES,
+        check_args=_one_http_url,
     ),
     CommandSpec(
         id="curl",
@@ -286,7 +336,8 @@ DEFAULT_CATALOG: tuple[CommandSpec, ...] = (
         default_args=_CURL_PROTOCOLS,
         timeout_s=60,
         blocked_args=_CURL_BLOCKED,
-        blocked_short_flags="K",
+        blocked_short_flags=_CURL_BLOCKED_SHORT,
+        blocked_prefixes=_CURL_BLOCKED_PREFIXES,
     ),
     CommandSpec(
         id="nslookup",

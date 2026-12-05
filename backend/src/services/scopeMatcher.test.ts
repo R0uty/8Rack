@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkScope, extractTargets, ipv4FromMapped, isInScope, isTargetOutOfScope } from "./scopeMatcher.js";
+import { checkScope, extractHostArguments, extractTargets, ipv4FromMapped, isInScope, isTargetOutOfScope } from "./scopeMatcher.js";
 
 describe("extractTargets", () => {
   it("extracts a bare domain", () => {
@@ -215,3 +215,39 @@ describe("IPv4-mapped IPv6", () => {
   });
 });
 
+
+describe("strict host arguments (network tools and tools that run without approval)", () => {
+  const scope = ["example.com"];
+  const strict = { hostArguments: true };
+
+  it.each([
+    [["https://example.com", "localhost:3001/api/missions"], "localhost"],
+    [["https://example.com", "evil.gg/?d=secret"], "evil.gg"],
+    [["@ns.evil.gg", "example.com"], "ns.evil.gg"],
+    [["secret-data.attacker.sh", "example.com"], "secret-data.attacker.sh"],
+    [["https://example.com", "2130706433:3001"], "127.0.0.1"],
+    [["example.com", "localhost"], "localhost"],
+    [["-h", "whois.attacker.sh", "example.com"], "whois.attacker.sh"],
+    [["--url=attacker.sh", "https://example.com"], "attacker.sh"],
+  ])("blocks %j", (args, offending) => {
+    const verdict = checkScope(scope, [], args, strict);
+    expect(verdict.verdict).toBe("out_of_scope");
+    expect(verdict.verdict === "out_of_scope" && verdict.offending).toContain(offending);
+  });
+
+  it.each([
+    [["+short", "example.com", "A"]],
+    [["-t", "MX", "www.example.com"]],
+    [["-silent", "-l", "hosts.txt", "-u", "https://example.com"]],
+    [["--max-time", "1.5", "https://example.com"]],
+    [["-H", "Accept: */*", "https://example.com:8443/a?b=1"]],
+    [["-p", "443", "example.com:443"]],
+  ])("allows %j", (args) => {
+    expect(checkScope(scope, [], args, strict).verdict).toBe("in_scope");
+  });
+
+  it("leaves the default check as it was for other tools", () => {
+    expect(checkScope(scope, [], ["-oN", "out.nmap", "example.com"]).verdict).toBe("in_scope");
+    expect(extractHostArguments(["-oN", "scan.txt", "results.json"])).toEqual([]);
+  });
+});

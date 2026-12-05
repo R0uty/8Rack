@@ -146,15 +146,18 @@ the catalog):
 - curl and http_request: `-K`/`--config` (attached or bundled too: `-Kfile`, `-sK`), and changing
   `--proto`/`--proto-redir`. Both always run with `--proto =http,https --proto-redir =http,https`, so a
   `file://` URL can't read this host's disk;
-- http_request: also every option that sets a method, sends a body, uploads or writes a file (`-X`,
-  `-d`/`--data*`, `--json`, `-F`, `-T`, `-o`, `-O`...). 8Rack runs it without approval by default, so
-  it only reads; curl takes those options and asks first;
+- curl and http_request: also `--variable`/`--expand-*` (they read files and environment variables into
+  the request), proxies (`-x`, `--proxy*`, `--preproxy`, `--socks*`), `--connect-to`, `--resolve`,
+  `--doh-url` and the unix-socket options;
+- http_request takes an allowlist instead: exactly one `http://`/`https://` URL plus `-H`, `-A`, `-I`,
+  `-k`, `-v`, `-s` and `--compressed` - no redirects, no header from a file. 8Rack runs it without
+  approval by default, so it only reads; curl takes the other options and asks first;
 - search_files (find): `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete` and the `-fprint*`/`-fls` options
   that write files.
 
 Path-shaped arguments must resolve inside the workspace, including the value of `--opt=value`, a value
-attached to a short option (`-o../x`) and a file named after curl's `@` (`@file`, `-d@file`,
-`name=@file`).
+attached to a short option (`-o../x`) and a file named after any `@` (`@file`, `-d@file`,
+`name=@file`, `name@file`).
 
 **write_file** takes a second, required parameter, `content`, piped to `tee`'s stdin; its folder must
 already exist.
