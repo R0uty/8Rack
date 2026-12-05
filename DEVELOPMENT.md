@@ -57,9 +57,23 @@ in control of what runs and against what.
   web page) could otherwise reach it, `middleware/hostCheck.ts` rejects unexpected `Host` headers (DNS
   rebinding) and `originCheck.ts` rejects POSTs from foreign origins with a 403.
   `securityHeaders.ts` adds a strict CSP, `nosniff`, `X-Frame-Options: DENY` and related headers.
-- **Every real tool run needs a human's confirmation.** `requestExecution` only creates a
-  `pending_confirmation` record; `confirmExecution` is the only thing that starts a process, or calls
-  an MCP tool server (see "Knowledge base and MCP" - an MCP tool always needs confirmation). The
+- **A tool run needs a human's confirmation unless that tool's approval switch is off.**
+  `requestExecution` only creates a `pending_confirmation` record; `confirmExecution` is the only thing
+  that starts a process, or calls an MCP tool server. Every local tool asks. Each MCP tool has an
+  approval switch (added 2026-12-05, see "Knowledge base and MCP"):
+  - **Off by default** for passive lookups and read-only workspace tools
+    (`mcpClient.ts#NO_APPROVAL_BY_DEFAULT`: dig, whois, nslookup, subfinder, dnsx, gau, waybackurls,
+    httpx, whatweb, wafw00f, sslscan, http_request, read_file, list_directory, search_files, grep);
+    **on** for everything else.
+  - With it off, the Orchestrator confirms the run itself (`orchestrator.ts#runWithoutAsking`) and
+    carries on with the result. The record still comes from `requestExecution`, so scope, argument and
+    privilege checks run, and `confirmExecution` checks scope again. A run that can't start (the
+    concurrency cap) stays pending for a human.
+  - Each such run is logged as a `tool_auto_approved` activity event ("no approval" in the timeline).
+  - The cost: a model following injected text can run those tools without a human seeing the request
+    first. Scope is what still holds them to the mission's targets.
+
+  The
   pseudo-tools (`create_finding`, `upsert_asset`, `validate_finding`, `query_findings`, `lookup_cves`,
   `search_knowledge_base`) skip confirmation because they only read or write 8Rack's own records. A
   confirm called twice, or a reject that lands during a confirm, can't run the tool twice or after
@@ -417,9 +431,13 @@ in control of what runs and against what.
   allowlist, is refused at request and at confirm time. There's no exemption list for MCP tools; a targetless one would need
   one in 8Rack's config, never on the server's word.
 - **Discovered tools start disabled.** `mcpClient.ts` keeps a registry of callable tools, rebuilt from
-  the online servers on every check, and a persisted enable flag per tool
-  (`backend/data/mcp/tool-overrides.json`, gitignored; `PATCH /api/mcp/tools/:id` from Tools → MCP
-  servers). The catalog id is `<serverId>.<tool>`, so two servers' `nmap` never collide. Enabled tools
+  the online servers on every check, and two persisted switches per tool: enabled, and
+  `requiresApproval` (see "Safety model" for its defaults). They're stored as
+  `{"<id>": {"enabled": true, "requiresApproval": false}}` in `backend/data/mcp/tool-overrides.json`
+  (gitignored; an older file with a plain boolean per id still loads), and set with
+  `PATCH /api/mcp/tools/:id` `{"enabled"?, "requiresApproval"?}` from Tools → MCP servers. The defaults
+  go by the tool's name on the server, so a server could put an active tool under a passive name; the
+  server is one the operator configured. The catalog id is `<serverId>.<tool>`, so two servers' `nmap` never collide. Enabled tools
   are listed in `buildToolsPreamble`, and an agent's `execTools` allowlist gates them at listing and at
   request time, like local tools. The knowledge-base server's tools are never in the registry and have
   no switch: `knowledgeBase.ts` calls them itself.

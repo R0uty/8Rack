@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 [Ollama](https://ollama.com) instance. An authorized engagement is modeled as a **Mission** (scope,
 out-of-scope, rules of engagement) that runs through a factory pipeline - Scope → Recon → Asset
 Discovery → Enumeration → Analysis → Vulnerability Discovery → Validation → Evidence → Report →
-Human Review - driven by purpose-built agents, real tool execution gated behind human confirmation,
+Human Review - driven by purpose-built agents, real tool execution gated behind human confirmation (per tool, switchable for MCP tools),
 and a Factory Director that reads a mission's scope/assets/findings and advances that pipeline on
 its own between approvals. Two main workspaces, no shared root `package.json`: `backend/` (Express +
 TypeScript, ESM) and `frontend/` (React + TypeScript + Vite), plus `mcp-servers/rag/` and
@@ -118,7 +118,7 @@ Key files under `backend/src/services/`:
 | `findingsManager.ts` / `cveLookup.ts` | The Findings Engine (parses tool output into structured, deduplicated findings) + on-demand NVD CVE correlation. Also owns the `validate_finding`-driven Finding Validation transition (`validateFinding`) |
 | `knowledgeBase.ts` | The one entry point for the knowledge base (Orchestrator's `search_knowledge_base`, `/api/rag/*`, startup) - routes to the RAG MCP server named by `MCP_RAG_SERVER`, or to `ragIndex.ts` when unset. No fallback to the local index when the server is down |
 | `ragIndex.ts` | The built-in knowledge-base indexer/search over `WORKSPACE_ROOT` - only reached through `knowledgeBase.ts` |
-| `mcpClient.ts` | 8Rack as an MCP client - connects to the servers in `MCP_SERVERS`, lists their tools (Tools → MCP servers), `callTool` for `knowledgeBase.ts`, and a registry of agent-callable tools (`<server>.<tool>`) with a persisted enable switch (discovered tools start disabled; `backend/data/mcp/tool-overrides.json`). `callMcpTool` is reached only through `toolManager.ts#runMcpRecord`, behind the normal approval and scope checks. See "Knowledge base and MCP" in `DEVELOPMENT.md` |
+| `mcpClient.ts` | 8Rack as an MCP client - connects to the servers in `MCP_SERVERS`, lists their tools (Tools → MCP servers), `callTool` for `knowledgeBase.ts`, and a registry of agent-callable tools (`<server>.<tool>`) with a persisted enable switch (discovered tools start disabled) and approval switch (`requiresApproval`; `NO_APPROVAL_BY_DEFAULT`), both in `backend/data/mcp/tool-overrides.json`. `callMcpTool` is reached only through `toolManager.ts#runMcpRecord`, behind the scope checks and, when the tool asks first, a human's approval. See "Knowledge base and MCP" in `DEVELOPMENT.md` |
 | `missionAttention.ts` | Everything on a mission waiting on a human (`GET /api/missions/:id/attention`): tool approvals with tool description/targets/agent text, running tools, orders needing a note, failed orders not yet retried. Feeds the dashboard's Needs-you queue |
 | `setupCheck.ts` | The first-run checklist (`GET /api/setup`): Ollama reachable, each enabled agent's model and the embedding model pulled, which recon tools are missing (with install commands) |
 | `scanRunner.ts` | Scan Profiles - deterministic (non-agent) chained tool runs |
@@ -202,8 +202,10 @@ Tool Execution Framework (`toolManager.ts`'s ~20 ExecTools, each behind human ap
 pseudo-tools that record structured data instead of executing anything (`create_finding`,
 `upsert_asset`, `validate_finding` - no confirmation, for exactly that reason). A reply with several
 calls runs them in order (`OrchestratorTask.queuedToolCalls`). Enabled MCP tools are listed and requested the
-same way, by their `<server>.<tool>` id, and run on the tool server through the same approval and scope
-checks (`toolManager.ts#runMcpRecord`). An exact repeat of a request the human
+same way, by their `<server>.<tool>` id, and run on the tool server through the same scope
+checks (`toolManager.ts#runMcpRecord`). An MCP tool whose approval switch is off (Tools → MCP servers;
+passive lookups default to off) runs without a human approving it - see "Safety model" in
+`DEVELOPMENT.md`. An exact repeat of a request the human
 rejected is refused without a new approval; a second repeat pauses the task for a note.
 
 Ollama's native `tool_calls` path (`streamChatWithTools`, `extensions/toolRegistry.ts`,
