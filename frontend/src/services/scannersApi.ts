@@ -30,22 +30,18 @@ export async function previewScan(missionId: string, profileId: string, target: 
 }
 
 interface ScanStreamLine {
-  type: "scan" | "step" | "output" | "done" | "error";
+  type: "scan" | "step" | "done" | "error";
   scan?: ScanRun;
   scanId?: string;
   step?: ScanRun["steps"][number];
-  toolId?: string;
-  stream?: "stdout" | "stderr";
-  data?: string;
   error?: string;
 }
 
 export type ScanStreamEvent =
   | { type: "scan"; scan: ScanRun }
-  | { type: "step"; step: ScanRun["steps"][number] }
-  | { type: "output"; toolId: string; stream: "stdout" | "stderr"; data: string };
+  | { type: "step"; step: ScanRun["steps"][number] };
 
-/** Starts a scan run and streams live progress (scan/step/output events), resolving with the final
+/** Starts a scan run and streams live progress (scan/step events), resolving with the final
  * ScanRun once every step has settled or the run was cancelled. */
 export async function createScan(
   missionId: string,
@@ -81,10 +77,6 @@ export async function createScan(
     }
     if (parsed.type === "step" && parsed.step) {
       onEvent({ type: "step", step: parsed.step });
-      return;
-    }
-    if (parsed.type === "output" && parsed.toolId && parsed.stream && parsed.data !== undefined) {
-      onEvent({ type: "output", toolId: parsed.toolId, stream: parsed.stream, data: parsed.data });
     }
   });
 

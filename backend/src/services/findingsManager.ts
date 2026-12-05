@@ -19,7 +19,7 @@ import type {
   FindingType,
   ParsedFinding,
 } from "../types/finding.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 const findings = new Map<string, Finding>();
 const FINDINGS_FILE = "findings.json";

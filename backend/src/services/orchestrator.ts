@@ -6,7 +6,6 @@ import {
   cancelExecution,
   confirmExecution,
   getExecution,
-  listExecToolsWithStatus,
   listExecutions,
   rejectExecution,
   requestExecution,
@@ -28,7 +27,7 @@ import { listMissionIds, readMissionJson, writeMissionJson } from "./missionStor
 import { getMission, onMissionDeleted } from "./missionManager.js";
 import { AgentNotFoundError, InvalidTaskStateError, RequestCancelledError, TaskNotFoundError } from "./errors.js";
 import type { ChatMessage } from "../types/ollama.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { RagSearchResult } from "../types/rag.js";
 import type { AgentWithStatus } from "../types/agent.js";
 import { FINDING_SEVERITIES, FINDING_TYPES } from "../types/finding.js";
@@ -325,25 +324,19 @@ export async function buildToolsPreamble(
   context?: PreambleContext,
 ): Promise<string> {
   const allowed = agent?.execTools;
-  // Only what can really run: a local model offered a tool that isn't installed will pick it, and the
-  // failed request pauses the whole task for a human.
-  const lines = listExecToolsWithStatus()
-    .filter((t) => t.enabled && t.availability === "available")
-    .filter((t) => allowed === undefined || allowed.includes(t.id))
-    .map((t) => `- ${t.id}: ${t.description}${t.usageHint ? ` ${t.usageHint}` : ""}`);
-
-  // Enabled MCP tools (services/mcpClient.ts) run on a scanning host but go through the exact same
-  // request -> approval -> scope-checked execution path as a local tool (toolManager.ts), so they
-  // join the same catalog. A discovered tool stays off this list until a human enables it, and the
-  // same execTools allowlist gates them - a directed agent must name the "<server>.<tool>" id.
+  // Every real tool runs on a tool server (services/mcpClient.ts) through the request -> approval ->
+  // scope-checked path in toolManager.ts. A discovered tool stays off this list until a human enables
+  // it, and the execTools allowlist names the "<server>.<tool>" ids.
   const mcpLines = listMcpTools()
-    // Not installed on the scanning host: offering it would only produce a failed request, as above.
+    // Only what can really run: a local model offered a tool that isn't installed will pick it, and the
+    // failed request pauses the whole task for a human.
     .filter((t) => t.enabled && t.installed !== false)
     .filter((t) => allowed === undefined || allowed.includes(t.id))
     .map(
       (t) =>
-        `- ${t.id}: ${t.description} Runs on a scanning host and needs human approval; its target must be in ` +
-        `mission scope. arguments is the argv to pass, e.g. {"tool": "${t.id}", "arguments": ["<arg1>", "<arg2>"]}.`,
+        `- ${t.id}: ${t.description} Runs on a scanning host${t.requiresApproval ? " and needs human approval" : ""}; ` +
+        `its target must be in mission scope. arguments is the argv to pass, e.g. ` +
+        `{"tool": "${t.id}", "arguments": ["<arg1>", "<arg2>"]}.`,
     );
   // A tool server runs in its own workspace folder and refuses any path outside it. Agents told about a
   // missing file used to guess absolute paths (/workspace/wordlists/...), so say it once for all of them.
@@ -455,7 +448,6 @@ export async function buildToolsPreamble(
     "If you don't need a tool, respond normally in plain text with your answer - that ends the task.",
     "",
     "Available tools:",
-    ...lines,
     ...mcpLines,
     ...(knowledgeBaseLine ? [knowledgeBaseLine] : []),
     ...(findingsLine ? [findingsLine] : []),
@@ -1294,14 +1286,13 @@ function wasRejectedBefore(task: OrchestratorTask, toolId: string, args: string[
   });
 }
 
-/** Read-only scanners whose recorded output can stand in for running the identical command again.
- * Not bash/python/curl/http_request or the filesystem tools: their output can depend on state that
- * changes between runs, or they can change state themselves. An MCP tool counts when its name on
- * the server is one of these (`tools.nmap` is the server's `nmap`). Not sqlmap or dalfox either: they
- * send attack payloads that can change the target (a stored payload, a write through an injection). */
-const REUSABLE_RUN_TOOL_IDS = new Set([
-  "nmap", "httpx", "ffuf", "katana", "nuclei", "subfinder", "amass", "whois", "dig", "nslookup",
-  // MCP tool server only (mcp-servers/tools/tools_server/catalog.py).
+/** Read-only scanners whose recorded output can stand in for running the identical command again, by
+ * their name on the tool server (`tools.nmap` is the server's `nmap`). Not curl/http_request or the
+ * workspace tools: their output can depend on state that changes between runs, or they can change
+ * state themselves. Not sqlmap or dalfox either: they send attack payloads that can change the target
+ * (a stored payload, a write through an injection). */
+const REUSABLE_RUN_TOOL_NAMES = new Set([
+  "nmap", "httpx", "ffuf", "katana", "nuclei", "subfinder", "whois", "dig", "nslookup",
   "nikto", "wpscan", "naabu", "dnsx", "gau", "waybackurls", "whatweb", "wafw00f", "feroxbuster", "gobuster", "arjun", "sslscan",
 ]);
 /** Older than this, a run is stale enough that asking again is reasonable - it goes to a human. */
@@ -1314,16 +1305,16 @@ const REUSE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * arguments) in this mission, within REUSE_MAX_AGE_MS, is returned instead - nothing runs, so
  * nothing needs approving. Any change to the arguments, such as a narrower port, is a new request.
  *
- * Matched on the catalog id, so a local run and an MCP run of the same scanner, or two servers' runs,
- * never stand in for each other: they scan from different hosts. A local id must be a reusable
- * scanner; an MCP record must carry a reusable scanner's `mcp.toolName`.
+ * Matched on the `<server>.<tool>` id, so two servers' runs never stand in for each other: they scan
+ * from different hosts. A run from before every tool ran on a tool server (no `mcp`) never matches a
+ * tool-server id either.
  */
 export function findReusableRun(missionId: string, toolId: string, args: string[], now = Date.now()): ExecutionRecord | undefined {
   const key = JSON.stringify(args);
   let newest: ExecutionRecord | undefined;
   for (const e of listExecutions(missionId)) {
     if (e.status !== "completed" || !e.result?.success || e.toolId !== toolId) continue;
-    if (!REUSABLE_RUN_TOOL_IDS.has(e.mcp ? e.mcp.toolName : e.toolId)) continue;
+    if (!e.mcp || !REUSABLE_RUN_TOOL_NAMES.has(e.mcp.toolName)) continue;
     if (JSON.stringify(e.arguments) !== key) continue;
     const finished = e.finishedAt ?? e.createdAt;
     if (now - finished > REUSE_MAX_AGE_MS) continue;
@@ -1723,7 +1714,7 @@ async function runWithoutAsking(
   if (record.scopeWarning) return task;
   let execution: ExecutionRecord;
   try {
-    execution = await confirmExecution(record.id, undefined, undefined, { refuseScopeWarning: true });
+    execution = await confirmExecution(record.id, undefined, { refuseScopeWarning: true });
   } catch (err) {
     console.warn(`[orchestrator] ${record.toolId} runs without asking, but couldn't start - left for a human:`, err);
     return task;

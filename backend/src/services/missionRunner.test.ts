@@ -19,7 +19,7 @@ import type { MissionStreamEvent } from "../types/missionRun.js";
 import type { Mission } from "../types/mission.js";
 import type { WorkOrder } from "../types/workOrder.js";
 import type { OrchestratorTask } from "./orchestrator.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 vi.mock("./factoryDirector.js", () => ({ advanceMission: vi.fn() }));
 vi.mock("./orchestrator.js", () => ({ getTask: vi.fn(), provideGuidance: vi.fn() }));

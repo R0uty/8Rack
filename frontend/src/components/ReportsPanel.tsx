@@ -35,8 +35,8 @@ function exportMarkdown(report: Report): void {
  * Report history for a mission - list, full-document viewer, export, delete. Generation itself
  * happens from FindingsView's "Generate Report" bar (select findings there first);
  * this component is purely presentational, taking already-loaded state as props the same way
- * ToolRegistry/ExecutionHistoryPanel take `tools`/`executions` from ToolsView's single owned
- * `useTools()` call, rather than each fetching its own copy.
+ * ExecutionHistoryPanel takes `executions` from ToolsView's single owned
+ * `useTools()` call, rather than fetching its own copy.
  */
 export function ReportsPanel({ reports, loading, error, onDelete, onChangeStatus }: ReportsPanelProps) {
   const { openView } = useAppNav();

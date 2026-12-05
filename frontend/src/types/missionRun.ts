@@ -16,5 +16,4 @@ export type MissionStreamEvent =
   /** `resource` is a store name (work-orders, executions, findings, assets, activity,
    * orchestrator-tasks, reports, scans, mission), or "*" after a reconnect, when anything may have
    * changed while the stream was down. */
-  | { type: "changed"; resource: string }
-  | { type: "execution_output"; executionId: string; stream: "stdout" | "stderr"; data: string };
+  | { type: "changed"; resource: string };

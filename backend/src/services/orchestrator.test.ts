@@ -6,7 +6,6 @@ import {
   cancelExecution,
   confirmExecution,
   getExecution,
-  listExecToolsWithStatus,
   listExecutions,
   rejectExecution,
   requestExecution,
@@ -42,7 +41,7 @@ import { getMission, onMissionDeleted } from "./missionManager.js";
 import { writeMissionJson } from "./missionStore.js";
 import type { AgentWithStatus } from "../types/agent.js";
 import type { ChatResponseChunk } from "../types/ollama.js";
-import type { ExecToolWithStatus, ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { OrchestratorTask } from "./orchestrator.js";
 import type { RagIndexStatus } from "../types/rag.js";
 
@@ -55,7 +54,6 @@ vi.mock("./toolManager.js", () => ({
   cancelExecution: vi.fn(),
   confirmExecution: vi.fn(),
   rejectExecution: vi.fn(),
-  listExecToolsWithStatus: vi.fn(() => []),
 }));
 vi.mock("./activityLog.js", () => ({ logActivity: vi.fn(async () => undefined) }));
 vi.mock("./missionStore.js", () => ({
@@ -86,7 +84,6 @@ function purgeMission(missionId: string) {
 const mockGetAgent = vi.mocked(getAgent);
 const mockStreamAgentChat = vi.mocked(streamAgentChat);
 const mockRequestExecution = vi.mocked(requestExecution);
-const mockListExecTools = vi.mocked(listExecToolsWithStatus);
 const mockGetExecution = vi.mocked(getExecution);
 const mockListExecutions = vi.mocked(listExecutions);
 const mockCancelExecution = vi.mocked(cancelExecution);
@@ -150,24 +147,6 @@ function fixtureExecution(overrides: Partial<ExecutionRecord> = {}): ExecutionRe
   };
 }
 
-function fixtureExecTool(overrides: Partial<ExecToolWithStatus> = {}): ExecToolWithStatus {
-  return {
-    id: "dig",
-    name: "Dig",
-    description: "Queries DNS records for a domain.",
-    category: "recon",
-    executable: "dig",
-    defaultArguments: [],
-    timeout: 10_000,
-    enabled: true,
-    requiresConfirmation: true,
-    parser: "text",
-    icon: "",
-    availability: "available",
-    ...overrides,
-  };
-}
-
 const emptyRagStatus: RagIndexStatus = {
   indexedAt: null,
   fileCount: 0,
@@ -184,7 +163,6 @@ beforeEach(() => {
   mockGetRagStatus.mockReturnValue(emptyRagStatus);
   // clearAllMocks() doesn't undo a mockReturnValue set by an earlier test, so re-pin the default
   // here too - the allowlist-filtering tests below override this per-test.
-  mockListExecTools.mockReturnValue([]);
 });
 
 afterEach(() => {
@@ -341,36 +319,21 @@ describe("createTask", () => {
     expect(mockStreamAgentChat).toHaveBeenCalledTimes(1);
   });
 
-  it("only lists an agent's allowed exec tools in the tools preamble when execTools is set", async () => {
-    mockListExecTools.mockReturnValue([
-      fixtureExecTool({ id: "dig", name: "Dig" }),
-      fixtureExecTool({ id: "nmap", name: "Nmap" }),
-    ]);
-    mockGetAgent.mockResolvedValue({ ...fixtureAgent, execTools: ["dig"] });
-    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
-
-    await createTask("test-agent", "objective", "proj-1");
-
-    const [[request]] = mockStreamAgentChat.mock.calls;
-    expect(request.toolsPreamble).toContain("dig");
-    expect(request.toolsPreamble).not.toContain("nmap");
-  });
-
-  it("lists every enabled exec tool when execTools is unset (unrestricted)", async () => {
-    mockListExecTools.mockReturnValue([fixtureExecTool({ id: "dig" }), fixtureExecTool({ id: "nmap" })]);
-    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
-
-    await createTask("test-agent", "objective", "proj-1");
-
-    const [[request]] = mockStreamAgentChat.mock.calls;
-    expect(request.toolsPreamble).toContain("dig");
-    expect(request.toolsPreamble).toContain("nmap");
-  });
-
-  const mcpTool = (id: string, enabled: boolean) => {
+  const mcpTool = (id: string, enabled: boolean, requiresApproval = true) => {
     const [serverId, toolName] = id.split(".");
-    return { id, serverId, toolName, description: `${toolName} on the scanning host.`, enabled, requiresApproval: true };
+    return { id, serverId, toolName, description: `${toolName} on the scanning host.`, enabled, requiresApproval };
   };
+
+  it("doesn't tell the agent a tool that runs without asking needs approval", async () => {
+    mockListMcpTools.mockReturnValueOnce([mcpTool("tools.dig", true, false)]);
+    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
+
+    await createTask("test-agent", "objective", "proj-1");
+
+    const [[request]] = mockStreamAgentChat.mock.calls;
+    expect(request.toolsPreamble).toContain("- tools.dig: dig on the scanning host. Runs on a scanning host;");
+    expect(request.toolsPreamble).not.toContain("needs human approval");
+  });
 
   it("lists enabled MCP tools by their <server>.<tool> id, and leaves disabled ones out", async () => {
     mockListMcpTools.mockReturnValueOnce([mcpTool("tools.nmap", true), mcpTool("tools.nuclei", false)]);
@@ -441,38 +404,7 @@ describe("createTask", () => {
     expect(mockRequestExecution).not.toHaveBeenCalled();
   });
 
-  it("doesn't offer the agent a tool that isn't installed", async () => {
-    mockListExecTools.mockReturnValue([
-      fixtureExecTool({ id: "nmap" }),
-      fixtureExecTool({ id: "katana", availability: "unavailable" }),
-    ]);
-    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
-
-    await createTask("test-agent", "objective", "proj-1");
-
-    const preamble = JSON.stringify(mockStreamAgentChat.mock.calls[0]);
-    expect(preamble).toContain("- nmap:");
-    expect(preamble).not.toContain("- katana:");
-  });
-
-  it("appends a tool's usageHint after its description in the preamble, when it has one", async () => {
-    mockListExecTools.mockReturnValue([
-      fixtureExecTool({ id: "nmap", usageHint: 'Use for port scanning. arguments: ["-sV", "<host>"]' }),
-      fixtureExecTool({ id: "dig" }), // no usageHint - must not blow up or leave a stray trailing space
-    ]);
-    mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
-
-    await createTask("test-agent", "objective", "proj-1");
-
-    const [[request]] = mockStreamAgentChat.mock.calls;
-    expect(request.toolsPreamble).toContain(
-      '- nmap: Queries DNS records for a domain. Use for port scanning. arguments: ["-sV", "<host>"]',
-    );
-    expect(request.toolsPreamble).toContain("- dig: Queries DNS records for a domain.\n");
-  });
-
   it("prepends mission context to the tools preamble when the mission has scope/rules/etc configured", async () => {
-    mockListExecTools.mockReturnValue([fixtureExecTool({ id: "dig" })]);
     mockGetMission.mockResolvedValueOnce({
       id: "proj-1",
       name: "Acme Pentest",
@@ -497,7 +429,6 @@ describe("createTask", () => {
   });
 
   it("omits mission context entirely for a mission with no mission fields set", async () => {
-    mockListExecTools.mockReturnValue([fixtureExecTool({ id: "dig" })]);
     mockGetMission.mockResolvedValueOnce({ id: "proj-1", name: "Plain Mission", notes: "", createdAt: 0 });
     mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
 
@@ -508,7 +439,6 @@ describe("createTask", () => {
   });
 
   it("never crashes tool-calling if the mission lookup for mission context fails", async () => {
-    mockListExecTools.mockReturnValue([fixtureExecTool({ id: "dig" })]);
     mockGetMission.mockRejectedValueOnce(new Error("disk error"));
     mockStreamAgentChat.mockImplementation(repliesGenerator(["no tool needed"]));
 
@@ -1094,10 +1024,16 @@ describe("validate_finding tool", () => {
   /** A completed nmap run already in the mission. The validator's identical request is answered from it,
    * so the task has a run to rest a "confirmed" on. Returns that request. */
   function givenRecordedRun(missionId: string): string {
-    const run = fixtureExecution({ missionId, toolId: "nmap", arguments: ["127.0.0.1"], finishedAt: Date.now() - 60_000 });
+    const run = fixtureExecution({
+      missionId,
+      toolId: "tools.nmap",
+      mcp: { serverId: "tools", toolName: "nmap" },
+      arguments: ["127.0.0.1"],
+      finishedAt: Date.now() - 60_000,
+    });
     mockListExecutions.mockReturnValue([run]);
     mockGetExecution.mockImplementation((id) => (id === run.id ? run : undefined));
-    return JSON.stringify({ tool: "nmap", arguments: ["127.0.0.1"] });
+    return JSON.stringify({ tool: "tools.nmap", arguments: ["127.0.0.1"] });
   }
 
   afterEach(() => mockListExecutions.mockReturnValue([]));
@@ -2577,7 +2513,8 @@ describe("repeat of a command that already ran in the mission", () => {
   const NMAP_ARGS = ["-sV", "--top-ports", "1000", "127.0.0.1"];
   const nmapRun = (overrides: Partial<ExecutionRecord> = {}) =>
     fixtureExecution({
-      toolId: "nmap",
+      toolId: "tools.nmap",
+      mcp: { serverId: "tools", toolName: "nmap" },
       arguments: NMAP_ARGS,
       missionId: "proj-reuse",
       finishedAt: Date.now() - 60_000,
@@ -2600,7 +2537,7 @@ describe("repeat of a command that already ran in the mission", () => {
     const earlier = nmapRun();
     mockListExecutions.mockReturnValue([earlier]);
     mockStreamAgentChat.mockImplementation(
-      repliesGenerator([JSON.stringify({ tool: "nmap", arguments: NMAP_ARGS }), "Port 3001 is open."]),
+      repliesGenerator([JSON.stringify({ tool: "tools.nmap", arguments: NMAP_ARGS }), "Port 3001 is open."]),
     );
 
     const task = await createTask("test-agent", "objective", "proj-reuse");
@@ -2609,13 +2546,13 @@ describe("repeat of a command that already ran in the mission", () => {
     expect(task.status).toBe("completed");
     expect(task.reusedExecutionIds).toEqual([earlier.id]);
     const result = JSON.parse(task.messages.find((m) => m.role === "tool")!.content);
-    expect(result).toMatchObject({ tool: "nmap", reused: true, executionId: earlier.id, success: true });
+    expect(result).toMatchObject({ tool: "tools.nmap", reused: true, executionId: earlier.id, success: true });
     expect(result.stdout).toContain("3001/tcp open");
   });
 
   it("sends the output once - a second identical request gets a short reminder", async () => {
     mockListExecutions.mockReturnValue([nmapRun()]);
-    const call = JSON.stringify({ tool: "nmap", arguments: NMAP_ARGS });
+    const call = JSON.stringify({ tool: "tools.nmap", arguments: NMAP_ARGS });
     mockStreamAgentChat.mockImplementation(repliesGenerator([call, call, "Done."]));
 
     const task = await createTask("test-agent", "objective", "proj-reuse");
@@ -2631,8 +2568,8 @@ describe("repeat of a command that already ran in the mission", () => {
   it("still asks a human for a narrower command", async () => {
     mockListExecutions.mockReturnValue([nmapRun()]);
     const narrow = ["-sV", "-p", "3001", "127.0.0.1"];
-    mockRequestExecution.mockResolvedValue(fixtureExecution({ toolId: "nmap", arguments: narrow, status: "pending_confirmation" }));
-    mockStreamAgentChat.mockImplementation(repliesGenerator([JSON.stringify({ tool: "nmap", arguments: narrow })]));
+    mockRequestExecution.mockResolvedValue(fixtureExecution({ toolId: "tools.nmap", arguments: narrow, status: "pending_confirmation" }));
+    mockStreamAgentChat.mockImplementation(repliesGenerator([JSON.stringify({ tool: "tools.nmap", arguments: narrow })]));
 
     const task = await createTask("test-agent", "objective", "proj-reuse");
 
@@ -2644,18 +2581,22 @@ describe("repeat of a command that already ran in the mission", () => {
   it("doesn't reuse a failed or stale run, another mission's run, or a tool whose output can change", () => {
     const now = Date.now();
     mockListExecutions.mockReturnValue([nmapRun({ status: "failed" })]);
-    expect(findReusableRun("proj-reuse", "nmap", NMAP_ARGS, now)).toBeUndefined();
+    expect(findReusableRun("proj-reuse", "tools.nmap", NMAP_ARGS, now)).toBeUndefined();
 
     mockListExecutions.mockReturnValue([nmapRun({ finishedAt: now - 25 * 60 * 60 * 1000 })]);
-    expect(findReusableRun("proj-reuse", "nmap", NMAP_ARGS, now)).toBeUndefined();
+    expect(findReusableRun("proj-reuse", "tools.nmap", NMAP_ARGS, now)).toBeUndefined();
 
-    const bash = fixtureExecution({ toolId: "bash", arguments: ["-c", "date"], finishedAt: now });
-    mockListExecutions.mockReturnValue([bash]);
-    expect(findReusableRun("proj-reuse", "bash", ["-c", "date"], now)).toBeUndefined();
+    const curl = fixtureExecution({ toolId: "tools.curl", mcp: { serverId: "tools", toolName: "curl" }, arguments: ["-s", "u"], finishedAt: now });
+    mockListExecutions.mockReturnValue([curl]);
+    expect(findReusableRun("proj-reuse", "tools.curl", ["-s", "u"], now)).toBeUndefined();
+
+    // A run from before every tool ran on a tool server has no server - it never stands in.
+    mockListExecutions.mockReturnValue([nmapRun({ toolId: "nmap", mcp: undefined })]);
+    expect(findReusableRun("proj-reuse", "nmap", NMAP_ARGS, now)).toBeUndefined();
 
     // listExecutions is per mission - another mission's identical run is never offered.
     mockListExecutions.mockReturnValue([]);
-    expect(findReusableRun("proj-other", "nmap", NMAP_ARGS, now)).toBeUndefined();
+    expect(findReusableRun("proj-other", "tools.nmap", NMAP_ARGS, now)).toBeUndefined();
     expect(mockListExecutions).toHaveBeenLastCalledWith("proj-other");
   });
 
@@ -2674,16 +2615,15 @@ describe("repeat of a command that already ran in the mission", () => {
     expect(result).toMatchObject({ tool: "tools.nmap", reused: true, executionId: earlier.id });
   });
 
-  it("never lets a local run and an MCP run, or two servers' runs, stand in for each other", () => {
-    const local = nmapRun();
-    const kali = nmapRun({ toolId: "tools.nmap", mcp: { serverId: "tools", toolName: "nmap" } });
+  it("never lets two servers' runs stand in for each other", () => {
+    const kali = nmapRun();
     const other = nmapRun({ toolId: "edge.nmap", mcp: { serverId: "edge", toolName: "nmap" } });
 
     mockListExecutions.mockReturnValue([kali, other]);
-    expect(findReusableRun("proj-reuse", "nmap", NMAP_ARGS)).toBeUndefined();
     expect(findReusableRun("proj-reuse", "tools.nmap", NMAP_ARGS)?.id).toBe(kali.id);
+    expect(findReusableRun("proj-reuse", "edge.nmap", NMAP_ARGS)?.id).toBe(other.id);
 
-    mockListExecutions.mockReturnValue([local, other]);
+    mockListExecutions.mockReturnValue([other]);
     expect(findReusableRun("proj-reuse", "tools.nmap", NMAP_ARGS)).toBeUndefined();
   });
 
@@ -2712,7 +2652,7 @@ describe("repeat of a command that already ran in the mission", () => {
     const older = nmapRun({ finishedAt: Date.now() - 3_600_000 });
     const newer = nmapRun({ finishedAt: Date.now() - 60_000 });
     mockListExecutions.mockReturnValue([older, newer]);
-    expect(findReusableRun("proj-reuse", "nmap", NMAP_ARGS)?.id).toBe(newer.id);
+    expect(findReusableRun("proj-reuse", "tools.nmap", NMAP_ARGS)?.id).toBe(newer.id);
   });
 
   it("lets the validator's verdict rest on the reused run", async () => {
@@ -2731,7 +2671,7 @@ describe("repeat of a command that already ran in the mission", () => {
     const verdict = JSON.stringify({ findingId: finding.id, verdict: "confirmed", notes: "nmap shows 3001/tcp open." });
     mockStreamAgentChat.mockImplementation(
       repliesGenerator([
-        JSON.stringify({ tool: "nmap", arguments: NMAP_ARGS }),
+        JSON.stringify({ tool: "tools.nmap", arguments: NMAP_ARGS }),
         `{"tool": "validate_finding", "arguments": [${JSON.stringify(verdict)}]}`,
         "Validated.",
       ]),
@@ -2767,7 +2707,7 @@ describe("tools that run without asking", () => {
 
     const task = await createTask("test-agent", "objective", "proj-auto-1");
 
-    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id, undefined, undefined, { refuseScopeWarning: true });
+    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id, undefined, { refuseScopeWarning: true });
     expect(task.status).toBe("completed");
     const toolMessage = task.messages.find((m) => m.role === "tool");
     expect(toolMessage && JSON.parse(toolMessage.content).stdout).toContain("93.184.216.34");
@@ -2887,7 +2827,7 @@ describe("tools that run without asking", () => {
 
     await createTask("test-agent", "objective", "proj-auto-8");
 
-    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id, undefined, undefined, { refuseScopeWarning: true });
+    expect(mockConfirmExecution).toHaveBeenCalledWith(record.id, undefined, { refuseScopeWarning: true });
   });
 
   it("logs a run without asking only once it has started", async () => {

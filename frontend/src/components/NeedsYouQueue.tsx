@@ -2,7 +2,6 @@ import { useState } from "react";
 import { AlertTriangle, Check, MessageSquare, RotateCcw, ShieldCheck, Square, X } from "lucide-react";
 import { cancelExecution, confirmExecution, rejectExecution } from "../services/toolsApi";
 import { createWorkOrder, guideWorkOrder, startWorkOrder } from "../services/workOrdersApi";
-import { useMissionLive } from "../hooks/useMissionEvents";
 import { useAppNav } from "../lib/appNav";
 import { agentName } from "../lib/agentName";
 import { needsYouCount } from "../lib/attention";
@@ -158,13 +157,12 @@ function FailedCard({ workOrder, agents, busy, onRetry, onView }: {
 /**
  * Everything on the mission waiting on a human, in one list: tool approvals (with what the tool is,
  * what it targets, the order it serves and what the agent said), orders paused for a note, and
- * failed orders. Approved runs stay here while they run, with live output and Cancel. Every action
+ * failed orders. Approved runs stay here while they run, with Cancel. Every action
  * resumes the run on the server.
  */
 export function NeedsYouQueue({ missionId, missionName, attention, agents, onChanged }: NeedsYouQueueProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { executionOutput } = useMissionLive(missionId);
   const { openView } = useAppNav();
 
   const act = async (id: string, action: () => Promise<unknown>, failure: string) => {
@@ -244,9 +242,7 @@ export function NeedsYouQueue({ missionId, missionName, attention, agents, onCha
             <CardHeader label="Running" tone="text-info" agent={agentName(agents, execution.agentId)} />
             <OrderLine workOrder={workOrder} />
             <pre className="overflow-x-auto rounded-lg bg-surface-2 px-2.5 py-2 font-mono text-xs text-text">$ {execution.resolvedCommand}</pre>
-            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-muted">
-              {executionOutput[execution.id] || "No output yet."}
-            </pre>
+            <p className="text-[11px] text-muted">Running on the tool server - its output shows when it finishes.</p>
             <div>
               <Button
                 variant="secondary"

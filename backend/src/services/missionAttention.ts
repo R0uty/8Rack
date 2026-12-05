@@ -4,7 +4,7 @@ import { env } from "../config/env.js";
 import { getTask, type OrchestratorTask } from "./orchestrator.js";
 import { listWorkOrders, workOrderNeedsGuidance } from "./workOrderManager.js";
 import { extractTargets } from "./scopeMatcher.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { WorkOrder } from "../types/workOrder.js";
 
 /** The work order an item belongs to, with only what a card shows. */

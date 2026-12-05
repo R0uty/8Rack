@@ -26,7 +26,7 @@ import type { ParsedFinding } from "../types/finding.js";
 /** `args` is the invocation, for the few parsers whose output depends on a flag (arjun's method). */
 type ParserFn = (stdout: string, target: string, args: string[]) => ParsedFinding[];
 
-/** Registry of parsers keyed by exec tool id (backend/src/tools/exec/builtins.ts), each paired
+/** Registry of parsers keyed by the tool's name on the tool server (ExecutionRecord.mcp.toolName), each paired
  * with how to extract that tool's scan target from its invocation arguments - target isn't always
  * the last CLI arg (e.g. `ffuf -u https://x.com/FUZZ -w wordlist.txt` has the wordlist last). */
 const PARSERS: Record<string, { parse: ParserFn; target: (args: string[]) => string | undefined }> = {

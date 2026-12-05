@@ -4,7 +4,7 @@ import { getMission } from "../services/missionManager.js";
 import { listFindings, updateFinding } from "../services/findingsManager.js";
 import { listExecutions } from "../services/toolManager.js";
 import type { Finding } from "../types/finding.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 
 vi.mock("../services/missionManager.js", () => ({
   getMission: vi.fn(),

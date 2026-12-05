@@ -16,7 +16,6 @@ import {
   ScanRunNotFoundError,
   ScanTargetRequiredError,
 } from "./errors.js";
-import type { OutputChunk } from "./toolExecutor.js";
 import type { ScanPreview, ScanProfile, ScanProfileStep, ScanRun, ScanStepRun } from "../types/scanner.js";
 
 const scans = new Map<string, ScanRun>();
@@ -149,8 +148,7 @@ export function previewScan(profileId: string, targetInput: string): ScanPreview
 
 export type ScanEvent =
   | { type: "scan"; scan: ScanRun }
-  | { type: "step"; scanId: string; step: ScanStepRun }
-  | { type: "output"; scanId: string; toolId: string; stream: "stdout" | "stderr"; data: string };
+  | { type: "step"; scanId: string; step: ScanStepRun };
 
 /**
  * Runs every step of a profile against a target, sequentially, through the existing
@@ -220,9 +218,7 @@ export async function createScanRun(
         activeExecutionByScan.set(run.id, record.id);
         let finished;
         try {
-          finished = await confirmExecution(record.id, (chunk: OutputChunk) => {
-            onEvent?.({ type: "output", scanId: run.id, toolId: step.toolId, stream: chunk.stream, data: chunk.data });
-          });
+          finished = await confirmExecution(record.id);
         } catch (err) {
           // Refused before it ran (e.g. the concurrency cap) - a scan has no human to retry it, so
           // don't leave it sitting in the mission's Approval Queue.

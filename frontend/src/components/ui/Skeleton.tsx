@@ -11,7 +11,7 @@ export function Skeleton({ className }: SkeletonProps) {
   return <div className={cn("animate-pulse rounded-md bg-card-hover", className)} />;
 }
 
-/** A skeleton shaped like an AgentList/ToolRegistry row: icon + two lines of text. */
+/** A skeleton shaped like an AgentList row: icon + two lines of text. */
 export function SkeletonRow() {
   return (
     <div className="flex items-start gap-2.5 rounded-lg border border-transparent px-2.5 py-2">

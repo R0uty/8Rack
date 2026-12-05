@@ -5,7 +5,7 @@ import { env } from "../config/env.js";
 import { getTask, type OrchestratorTask } from "./orchestrator.js";
 import { listWorkOrders, workOrderNeedsGuidance } from "./workOrderManager.js";
 import { agentProse, getMissionAttention, lastToolProblem } from "./missionAttention.js";
-import type { ExecutionRecord } from "../types/execTool.js";
+import type { ExecutionRecord } from "../types/execution.js";
 import type { WorkOrder } from "../types/workOrder.js";
 
 vi.mock("./toolManager.js", () => ({ listExecutions: vi.fn() }));

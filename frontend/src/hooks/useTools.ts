@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRefreshOnChange } from "./useMissionEvents";
-import { fetchExecutions, fetchTools, setToolEnabled } from "../services/toolsApi";
-import type { ExecToolWithStatus, ExecutionRecord } from "../types/execTool";
+import { fetchExecutions } from "../services/toolsApi";
+import type { ExecutionRecord } from "../types/execution";
 
-/** Execution history is mission-scoped; pass null when no mission is selected yet (tools list
- * still loads, but there's nothing to fetch execution history for). */
+/** A mission's tool execution history; pass null when no mission is selected yet. The tools themselves
+ * are on the tool servers - see useMcpServers. */
 export function useTools(missionId: string | null) {
-  const [tools, setTools] = useState<ExecToolWithStatus[]>([]);
   const [executions, setExecutions] = useState<ExecutionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -23,16 +22,12 @@ export function useTools(missionId: string | null) {
     setLoading(true);
     setError(null);
     try {
-      const [toolList, executionList] = await Promise.all([
-        fetchTools(),
-        missionId ? fetchExecutions(missionId) : Promise.resolve([]),
-      ]);
+      const executionList = missionId ? await fetchExecutions(missionId) : [];
       if (missionIdRef.current !== missionId) return;
-      setTools(toolList);
       setExecutions(executionList);
     } catch (err) {
       if (missionIdRef.current !== missionId) return;
-      setError(err instanceof Error ? err.message : "Failed to load tools");
+      setError(err instanceof Error ? err.message : "Failed to load the execution history");
     } finally {
       if (missionIdRef.current === missionId) setLoading(false);
     }
@@ -42,14 +37,7 @@ export function useTools(missionId: string | null) {
     refresh();
   }, [refresh]);
 
-  /** Toggles a tool's enabled state on the backend, then reconciles local state from its response
-   * (rather than assuming the optimistic value) so availability/version stay in sync too. */
-  const toggleTool = useCallback(async (toolId: string, enabled: boolean) => {
-    const updated = await setToolEnabled(toolId, enabled);
-    setTools((prev) => prev.map((t) => (t.id === toolId ? updated : t)));
-  }, []);
-
   useRefreshOnChange(missionId, ["executions"], refresh);
 
-  return { tools, executions, loading, error, refresh, toggleTool };
+  return { executions, loading, error, refresh };
 }

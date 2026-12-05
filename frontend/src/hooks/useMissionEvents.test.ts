@@ -41,14 +41,14 @@ describe("useMissionLive", () => {
     expect(result.current).toMatchObject({ output: "c", outputWorkOrderId: "w2" });
   });
 
-  it("keeps only the tail of a long tool output", () => {
+  it("keeps only the tail of a long model output", () => {
     const { result } = renderHook(() => useMissionLive("m1"));
     act(() => {
-      dispatchMissionEvent("m1", { type: "execution_output", executionId: "e1", stream: "stdout", data: "x".repeat(LIVE_OUTPUT_LIMIT) });
-      dispatchMissionEvent("m1", { type: "execution_output", executionId: "e1", stream: "stdout", data: "END" });
+      dispatchMissionEvent("m1", { type: "chunk", workOrderId: "w1", content: "x".repeat(LIVE_OUTPUT_LIMIT) });
+      dispatchMissionEvent("m1", { type: "chunk", workOrderId: "w1", content: "END" });
     });
-    expect(result.current.executionOutput.e1).toHaveLength(LIVE_OUTPUT_LIMIT);
-    expect(result.current.executionOutput.e1.endsWith("END")).toBe(true);
+    expect(result.current.output).toHaveLength(LIVE_OUTPUT_LIMIT);
+    expect(result.current.output.endsWith("END")).toBe(true);
   });
 });
 

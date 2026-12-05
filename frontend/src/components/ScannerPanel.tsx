@@ -45,7 +45,6 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
     profiles,
     scans,
     run,
-    liveOutput,
     preview,
     loading,
     previewing,
@@ -206,15 +205,6 @@ export function ScannerPanel({ missionId, prefill }: ScannerPanelProps) {
             ))}
           </ol>
 
-          {liveOutput.length > 0 && (
-            <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-black/20 px-3 py-2.5 font-mono text-xs">
-              {liveOutput.map((chunk, i) => (
-                <span key={i} className={chunk.stream === "stderr" ? "text-critical" : "text-text"}>
-                  {chunk.data}
-                </span>
-              ))}
-            </pre>
-          )}
         </GlassPanel>
       )}
 

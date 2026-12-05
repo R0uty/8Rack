@@ -104,13 +104,6 @@ export class ExecutionNotFoundError extends Error {
   }
 }
 
-export class ExecutableUnavailableError extends Error {
-  constructor(toolId: string, executable: string) {
-    super(`Tool "${toolId}" is unavailable: "${executable}" was not found on PATH`);
-    this.name = "ExecutableUnavailableError";
-  }
-}
-
 export class PrivilegedCommandError extends Error {
   constructor(command: string) {
     super(
